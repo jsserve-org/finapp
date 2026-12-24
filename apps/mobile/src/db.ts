@@ -91,6 +91,16 @@ export const cachedHoldings = () => readCache<Holding>("stockHolding");
 export const readSetting = (key: string) => database.getFirstSync<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value;
 export function writeSetting(key: string, value: string) { database.runSync("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", key, value); }
 
+export function clearLocalData() {
+  database.execSync("BEGIN; DELETE FROM cache; DELETE FROM outbox; DELETE FROM settings WHERE key IN ('cursor', 'owner'); COMMIT;");
+}
+/** Data kept after logging out belongs to that user, so drop it when someone else logs in. */
+export function claimLocalData(username: string) {
+  const owner = readSetting("owner");
+  if (owner && owner !== username) clearLocalData();
+  writeSetting("owner", username);
+}
+
 export function createLocalTransaction(input: { accountId: string; description: string; amountMinor: number }) {
   if (!input.description.trim() || !Number.isSafeInteger(input.amountMinor) || input.amountMinor === 0) throw new Error("Enter a description and valid amount");
   const account = cachedAccounts().find(item => item.id === input.accountId);

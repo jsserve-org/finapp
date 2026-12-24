@@ -5,6 +5,7 @@ const sqlite = new Database(":memory:");
 mock.module("expo-sqlite", () => ({ openDatabaseSync: () => ({
   execSync: (sql) => sqlite.exec(sql),
   runSync: (sql, ...params) => sqlite.query(sql).run(...params),
+  getFirstSync: (sql, ...params) => sqlite.query(sql).get(...params),
   getAllSync: (sql, ...params) => sqlite.query(sql).all(...params),
   withTransactionSync: (callback) => sqlite.transaction(callback)(),
 }) }));
@@ -62,4 +63,18 @@ it("rolls back the balance and transaction if queueing fails", () => {
   expect(db.cachedAccounts().find(item => item.id === account.id).balance.amountMinor).toBe(10000);
   expect(db.cachedTransactions().some(item => item.accountId === account.id)).toBe(false);
   expect(db.pendingOperations()).toHaveLength(before);
+});
+
+it("keeps data for the same user but clears it for someone else", () => {
+  db.claimLocalData("alice");
+  db.writeSetting("cursor", "42");
+  db.writeSetting("hide-amounts", "true");
+  db.claimLocalData("alice");
+  expect(db.cachedAccounts().length).toBeGreaterThan(0);
+  expect(db.cursor()).toBe("42");
+  db.claimLocalData("bob");
+  expect(db.cachedAccounts()).toEqual([]);
+  expect(db.pendingOperations()).toEqual([]);
+  expect(db.cursor()).toBeUndefined();
+  expect(db.readSetting("hide-amounts")).toBe("true");
 });

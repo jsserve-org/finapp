@@ -1,12 +1,15 @@
 import { zValidator } from "@hono/zod-validator";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getConnInfo } from "hono/bun";
 import { HTTPException } from "hono/http-exception";
+import { rateLimiter } from "hono-rate-limiter";
 import { z } from "zod";
 import { config } from "./config";
 import { syncRequest } from "./syncRequest";
 import { convexMutation, convexQuery, normalizedURL, sha256 } from "./convex";
 
-type Session = { userId: string; username: string; syncSessionId: string };
+type Session = { userId: string; username: string; syncSessionId: string; readOnly?: boolean };
 type Variables = { sessionToken: string; session: Session };
 export const app = new Hono<{ Variables: Variables }>();
 
@@ -22,6 +25,9 @@ app.use("*", async (c, next) => {
   }));
 });
 
+app.use("*", bodyLimit({ maxSize: 4 * 1024 * 1024 }));
+app.use("/v1/auth/*", bodyLimit({ maxSize: 16 * 1024 }));
+
 const credentials = z.object({
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9_.-]{3,40}$/),
   password: z.string().min(10).max(128),
@@ -29,7 +35,7 @@ const credentials = z.object({
 });
 
 const currency = z.enum(["TWD", "USD", "JPY", "PHP", "EUR", "GBP", "CNY", "HKD", "SGD", "KRW", "AUD", "CAD", "THB", "MYR", "VND", "INR", "IDR"]);
-const apiKeyName = z.object({ name: z.string().trim().min(1).max(80) });
+const apiKeyInput = z.object({ name: z.string().trim().min(1).max(80), readOnly: z.boolean().default(false) });
 const bill = z.discriminatedUnion("type", [
   z.object({
     id: z.string().uuid().optional(), type: z.literal("oneTime"), name: z.string().trim().min(1).max(120),
@@ -49,6 +55,31 @@ function requireDeployment(requested: string) {
   }
 }
 
+// The proxy's address when one is in front, because forwarded headers can be forged by the client.
+function clientAddress(c: Context) {
+  try { return getConnInfo(c).remote.address ?? "unknown"; } catch { return "unknown"; }
+}
+
+const tooManyAttempts = { error: "too_many_attempts", message: "Too many attempts. Try again later." };
+const registerLimit = rateLimiter({ windowMs: 60 * 60_000, limit: 10, keyGenerator: clientAddress, message: tooManyAttempts });
+// Per username as well, so one person's failures don't lock out everyone behind the same proxy.
+const loginLimit = rateLimiter({
+  windowMs: 15 * 60_000, limit: 10, skipSuccessfulRequests: true, message: tooManyAttempts,
+  keyGenerator: async (c) => `${clientAddress(c)}:${credentials.parse(await c.req.json()).username}`,
+});
+
+const hashOptions = { algorithm: "argon2id", memoryCost: 65536, timeCost: 3 } as const;
+// Verified when the username is unknown, so both failures take the same time.
+const unknownUserHash = Bun.password.hash(crypto.randomUUID(), hashOptions);
+
+// Each hash uses 64 MB, so cap how many can run at once.
+let activeHashes = 0;
+async function withHashSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeHashes >= 4) throw new HTTPException(503, { message: "Server is busy. Try again shortly." });
+  activeHashes++;
+  try { return await work(); } finally { activeHashes--; }
+}
+
 app.get("/health/live", (c) => c.json({ status: "ok" }));
 app.get("/v1/config", (c) => c.json({
   registrationEnabled: config.ALLOW_REGISTRATION,
@@ -65,12 +96,12 @@ app.get("/health/ready", async (c) => {
   } catch { return c.json({ status: "unavailable" }, 503); }
 });
 
-app.post("/v1/auth/register", zValidator("json", credentials), async (c) => {
+app.post("/v1/auth/register", registerLimit, zValidator("json", credentials), async (c) => {
   if (!config.ALLOW_REGISTRATION) throw new HTTPException(403, { message: "Registration is disabled" });
   const body = c.req.valid("json");
   requireDeployment(body.convexUrl);
-  const passwordHash = await Bun.password.hash(body.password, { algorithm: "argon2id", memoryCost: 65536, timeCost: 3 });
-  try { await convexMutation("auth:createUser", { username: body.username, passwordHash, serviceSecret: config.API_SERVICE_SECRET }); }
+  const passwordHash = await withHashSlot(() => Bun.password.hash(body.password, hashOptions));
+  try { await convexMutation("auth:createUser", { username: body.username, passwordHash }); }
   catch (error) {
     if (error instanceof Error && error.message.includes("USERNAME_TAKEN")) throw new HTTPException(409, { message: "Username is already registered" });
     throw error;
@@ -78,16 +109,18 @@ app.post("/v1/auth/register", zValidator("json", credentials), async (c) => {
   return c.json({ created: true }, 201);
 });
 
-app.post("/v1/auth/login", zValidator("json", credentials), async (c) => {
+app.post("/v1/auth/login", zValidator("json", credentials), loginLimit, async (c) => {
   const body = c.req.valid("json");
   requireDeployment(body.convexUrl);
-  const credential = await convexQuery<{ userId: string; passwordHash: string } | null>("auth:getCredential", { username: body.username, serviceSecret: config.API_SERVICE_SECRET });
-  if (!credential || !(await Bun.password.verify(body.password, credential.passwordHash))) throw new HTTPException(401, { message: "Invalid username or password" });
+  const credential = await convexQuery<{ userId: string; passwordHash: string } | null>("auth:getCredential", { username: body.username });
+  const passwordHash = credential?.passwordHash ?? await unknownUserHash;
+  const matches = await withHashSlot(() => Bun.password.verify(body.password, passwordHash));
+  if (!credential || !matches) throw new HTTPException(401, { message: "Invalid username or password" });
   const token = crypto.randomUUID() + crypto.randomUUID();
   const tokenHash = await sha256(token);
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const context = { apiUrl: normalizedURL(config.PUBLIC_API_URL), convexUrl: normalizedURL(config.PUBLIC_CONVEX_URL) };
-  const session = await convexMutation<{ syncSessionId: string }>("auth:createSession", { userId: credential.userId, tokenHash, expiresAt, serviceSecret: config.API_SERVICE_SECRET, context });
+  const session = await convexMutation<{ syncSessionId: string }>("auth:createSession", { userId: credential.userId, tokenHash, expiresAt, context });
   return c.json({
     token, user: { username: body.username },
     context: { ...context, syncSessionId: session.syncSessionId, expiresAt: new Date(expiresAt).toISOString() },
@@ -100,6 +133,7 @@ app.use("/v1/*", async (c, next) => {
   const token = authorization.slice(7);
   const session = await convexQuery<Session | null>("auth:validateSession", { tokenHash: await sha256(token), now: Date.now() });
   if (!session) throw new HTTPException(401, { message: "Session expired" });
+  if (session.readOnly && c.req.method !== "GET") throw new HTTPException(403, { message: "This API key is read-only" });
   c.set("sessionToken", token); c.set("session", session); await next();
 });
 
@@ -122,12 +156,12 @@ app.get("/v1/dashboard", async (c) => c.json(await convexQuery("dashboard:snapsh
 
 app.get("/v1/api-keys", async (c) => c.json(await convexQuery("apiKeys:list", { tokenHash: await sha256(c.get("sessionToken")), now: Date.now() })));
 
-app.post("/v1/api-keys", zValidator("json", apiKeyName), async (c) => {
-  const name = c.req.valid("json").name;
+app.post("/v1/api-keys", zValidator("json", apiKeyInput), async (c) => {
+  const { name, readOnly } = c.req.valid("json");
   const key = `ledgerly_${crypto.randomUUID().replaceAll("-", "")}${crypto.randomUUID().replaceAll("-", "")}`;
   const prefix = key.slice(0, 16);
-  const record = await convexMutation<{ id: string; name: string; prefix: string; createdAt: number }>("apiKeys:create", {
-    tokenHash: await sha256(c.get("sessionToken")), now: Date.now(), name, keyHash: await sha256(key), prefix,
+  const record = await convexMutation<{ id: string; name: string; prefix: string; createdAt: number; readOnly: boolean }>("apiKeys:create", {
+    tokenHash: await sha256(c.get("sessionToken")), now: Date.now(), name, keyHash: await sha256(key), prefix, readOnly,
   });
   return c.json({ ...record, key }, 201);
 });

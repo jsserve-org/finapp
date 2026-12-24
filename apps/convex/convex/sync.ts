@@ -15,8 +15,8 @@ const operationValidator = v.object({
   baseVersion: v.number(),
 });
 
-export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.string(), operations: v.array(operationValidator), now: v.number() }, handler: async (ctx, args) => {
-  const session = await requireSession(ctx, args.tokenHash, args.now);
+export const exchange = mutation({ args: { tokenHash: v.string(), serviceSecret: v.string(), cursor: v.string(), operations: v.array(operationValidator), now: v.number() }, handler: async (ctx, args) => {
+  const session = await requireSession(ctx, args);
   await repairAccounts(ctx, session.userId);
   const acceptedMutationIds: string[] = [];
   for (const operation of args.operations.slice(0, 100)) {
