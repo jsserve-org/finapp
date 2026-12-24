@@ -21,6 +21,22 @@ final class AppPrivacyTests: XCTestCase {
         XCTAssertNil(security.unlockError)
     }
 
+    func testRepeatedWrongPINsDelayEvenTheCorrectPINAcrossRelaunches() {
+        let (keychain, defaults, suiteName) = fixture()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let security = AppSecurityController(keychain: keychain, defaults: defaults)
+        security.setPIN("2468")
+        security.lock()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        for _ in 0..<5 { XCTAssertFalse(security.unlock(pin: "0000", now: start)) }
+
+        let relaunched = AppSecurityController(keychain: keychain, defaults: defaults)
+        XCTAssertFalse(relaunched.unlock(pin: "2468", now: start.addingTimeInterval(29)))
+        XCTAssertFalse(relaunched.unlock(pin: "0000", now: start.addingTimeInterval(31)))
+        XCTAssertFalse(relaunched.unlock(pin: "2468", now: start.addingTimeInterval(90)))
+        XCTAssertTrue(relaunched.unlock(pin: "2468", now: start.addingTimeInterval(92)))
+    }
+
     func testBackgroundLocksAndShowsPrivacyShield() {
         let (keychain, defaults, suiteName) = fixture()
         defer { defaults.removePersistentDomain(forName: suiteName) }

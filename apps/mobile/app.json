@@ -9,6 +9,7 @@
     "android": {
       "package": "com.ledgerly.mobile",
       "edgeToEdgeEnabled": true,
+      "allowBackup": false,
       "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

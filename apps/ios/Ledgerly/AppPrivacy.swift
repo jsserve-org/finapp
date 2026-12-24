@@ -7,6 +7,8 @@ import UserNotifications
 @MainActor @Observable
 final class AppSecurityController {
     private static let pinAccount = "app-lock-pin"
+    private static let failuresKey = "ledgerly.privacy.pinFailures"
+    private static let lockedUntilKey = "ledgerly.privacy.pinLockedUntil"
     private let keychain: any SecretStoring
     private let defaults: UserDefaults
     var lockEnabled: Bool {
@@ -45,6 +47,7 @@ final class AppSecurityController {
     @discardableResult
     func setPIN(_ pin: String) -> Bool {
         guard keychain.saveSecret(pin, account: Self.pinAccount) else { return false }
+        clearFailures()
         lockEnabled = true
         isLocked = false
         unlockError = nil
@@ -58,14 +61,32 @@ final class AppSecurityController {
         isLocked = false
     }
 
-    func unlock(pin: String) -> Bool {
+    func unlock(pin: String, now: Date = .now) -> Bool {
+        let wait = defaults.double(forKey: Self.lockedUntilKey) - now.timeIntervalSince1970
+        if wait > 0 {
+            unlockError = "Too many attempts. Try again in \(Int(wait.rounded(.up))) seconds."
+            return false
+        }
         guard pin == keychain.secret(account: Self.pinAccount) else {
+            let failures = defaults.integer(forKey: Self.failuresKey) + 1
+            defaults.set(failures, forKey: Self.failuresKey)
+            // The fifth miss waits 30 seconds, doubling up to an hour.
+            if failures >= 5 {
+                let delay = min(30 * pow(2, Double(failures - 5)), 3600)
+                defaults.set(now.timeIntervalSince1970 + delay, forKey: Self.lockedUntilKey)
+            }
             unlockError = "Incorrect PIN"
             return false
         }
+        clearFailures()
         isLocked = false
         unlockError = nil
         return true
+    }
+
+    private func clearFailures() {
+        defaults.removeObject(forKey: Self.failuresKey)
+        defaults.removeObject(forKey: Self.lockedUntilKey)
     }
 
     func lock() {

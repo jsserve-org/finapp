@@ -123,6 +123,11 @@ export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now
 
 export const generateDue = internalMutation({ args: { cursor: v.optional(v.string()) }, handler: async (ctx, args) => {
   const page = await ctx.db.query("users").paginate({ cursor: args.cursor ?? null, numItems: 25 });
-  for (const user of page.page) await generateForUser(ctx, user._id, Date.now());
+  // One transaction per user, so an account that exceeds Convex's limits cannot stop everyone else's bills.
+  for (const user of page.page) await ctx.scheduler.runAfter(0, makeFunctionReference<"mutation">("recurring:generateDueForUser"), { userId: user._id });
   if (!page.isDone) await ctx.scheduler.runAfter(0, makeFunctionReference<"mutation">("recurring:generateDue"), { cursor: page.continueCursor });
+} });
+
+export const generateDueForUser = internalMutation({ args: { userId: v.id("users") }, handler: async (ctx, args) => {
+  await generateForUser(ctx, args.userId, Date.now());
 } });

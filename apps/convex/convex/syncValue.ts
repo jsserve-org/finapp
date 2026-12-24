@@ -12,10 +12,12 @@ const timestamp = (value: unknown) => text(value) && recurringDate(value) !== un
 const money = (value: unknown) => object(value) && integer(value.amountMinor) && currency(value.currency);
 const optional = (value: unknown, valid: (value: unknown) => boolean) => value == null || valid(value);
 
+const maxRecordLength = 16_384;
+
 /** Validate the merged value before publishing a record that native clients must decode. */
 export function validateSyncValue(entity: string, id: string, value: unknown): asserts value is Record<string, unknown> {
   const invalid = () => { throw new Error(`INVALID_SYNC_VALUE: ${entity} ${id}`); };
-  if (!object(value) || value.id !== id) return invalid();
+  if (!object(value) || value.id !== id || JSON.stringify(value).length > maxRecordLength) return invalid();
   if (entity === "account") {
     if (!text(value.name) || !text(value.institution) || !text(value.kind) || !money(value.balance) || !timestamp(value.updatedAt)) invalid();
   } else if (entity === "recurringPayment") {

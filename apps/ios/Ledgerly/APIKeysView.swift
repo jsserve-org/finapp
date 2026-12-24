@@ -4,6 +4,7 @@ import UIKit
 struct APIKeysView: View {
     @State private var keys: [APIKeySummary] = []
     @State private var name = ""
+    @State private var readOnly = false
     @State private var createdKey: CreatedAPIKey?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -12,6 +13,7 @@ struct APIKeysView: View {
         List {
             Section {
                 TextField("Key name", text: $name)
+                Toggle("Read-only", isOn: $readOnly)
                 Button {
                     Task { await create() }
                 } label: {
@@ -26,7 +28,7 @@ struct APIKeysView: View {
                 ForEach(keys) { key in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(key.name).font(.headline)
-                        Text("\(key.prefix)… · Created \(createdDate(key.createdAt))")
+                        Text("\(key.prefix)… · \(key.readOnly == true ? "Read-only · " : "")Created \(createdDate(key.createdAt))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -89,9 +91,10 @@ struct APIKeysView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            let key = try await APIClient.shared.createAPIKey(name: trimmed)
+            let key = try await APIClient.shared.createAPIKey(name: trimmed, readOnly: readOnly)
             createdKey = key
             name = ""
+            readOnly = false
             keys = try await APIClient.shared.apiKeys()
             errorMessage = nil
         } catch { errorMessage = "Could not create the API key." }

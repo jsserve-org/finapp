@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import type { SyncRequest } from "@ledgerly/contracts";
+import { serviceSecret } from "./testSecret";
 
 process.env.CONVEX_URL = "http://localhost:3210";
 const { app } = await import("./app");
 const { convex } = await import("./convex");
+const { configSchema } = await import("./config");
 
 afterEach(() => mock.restore());
 
@@ -82,10 +84,58 @@ describe("health", () => {
     const response = await app.request("/v1/config");
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.registrationEnabled).toBe(true);
+    expect(body.registrationEnabled).toBe(false);
     expect(body.serverVersion).toBe("0.6.12");
     expect(body.syncProtocolVersion).toBe(2);
     expect(body.minimumAppVersion).toBe("0.4.0");
     expect(body.latestAppVersion).toBe("0.6.12");
+  });
+});
+
+describe("abuse protection", () => {
+  const login = (username: string) => app.request("/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password: "wrong-password", convexUrl: "http://localhost:3210" }) });
+
+  it("rejects missing and published service secrets", () => {
+    for (const secret of [undefined, "0".repeat(63) + "1", "replace-with-another-long-random-secret"]) {
+      expect(configSchema.safeParse({ API_SERVICE_SECRET: secret }).success).toBe(false);
+    }
+    expect(configSchema.safeParse({ API_SERVICE_SECRET: serviceSecret }).success).toBe(true);
+  });
+
+  it("sends the service secret with every backend call", async () => {
+    const query = spyOn(convex, "query").mockResolvedValue({ userId: "user", username: "tester", syncSessionId: "session" });
+    await app.request("/v1/accounts", { headers: { authorization: "Bearer test" } });
+    expect(query).toHaveBeenCalledTimes(2);
+    for (const [, args] of query.mock.calls) expect(args).toMatchObject({ serviceSecret });
+  });
+
+  it("lets read-only keys read but not write", async () => {
+    spyOn(convex, "query").mockResolvedValue({ userId: "user", username: "tester", syncSessionId: "api-key:1", readOnly: true });
+    const mutation = spyOn(convex, "mutation");
+    const headers = { authorization: "Bearer test", "content-type": "application/json" };
+    expect((await app.request("/v1/dashboard", { headers })).status).toBe(200);
+    for (const path of ["/v1/sync", "/v1/bills", "/v1/api-keys"]) {
+      expect((await app.request(path, { method: "POST", headers, body: "{}" })).status).toBe(403);
+    }
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("limits failed logins per username", async () => {
+    spyOn(convex, "query").mockResolvedValue(null);
+    for (let attempt = 0; attempt < 10; attempt++) expect((await login("target")).status).toBe(401);
+    expect((await login("target")).status).toBe(429);
+    expect((await login("someone-else")).status).toBe(401);
+  });
+
+  it("caps simultaneous password hashing", async () => {
+    spyOn(convex, "query").mockResolvedValue(null);
+    const statuses = (await Promise.all(Array.from({ length: 8 }, (_, index) => login(`parallel-${index}`)))).map((response) => response.status);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(4);
+    expect(statuses.filter((status) => status === 503)).toHaveLength(4);
+  });
+
+  it("rejects oversized login bodies", async () => {
+    const response = await app.request("/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "x".repeat(20_000) }) });
+    expect(response.status).toBe(413);
   });
 });
