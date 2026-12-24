@@ -86,4 +86,4 @@ See [BILL_API.md](BILL_API.md) for the authenticated one-time and recurring bill
 
 ## TRMNL e-ink dashboard
 
-The optional [TRMNL submodule](automations/trmnl) displays a private 7-inch net-worth slide with a history graph and spending categories. Create its API key in iPhone Settings and use a TRMNL private Webhook plugin. See the submodule README for the markup, setup, and privacy details. The worker calls the internal `GET /v1/dashboard` endpoint; no public API publishing is needed.
+The optional [TRMNL submodule](automations/trmnl) displays a private 7-inch net-worth slide with a history graph and spending categories. Create its API key in iPhone Settings and use a TRMNL private Webhook plugin. An optional second slide lists active subscriptions and recent purchases, which sends their names to TRMNL. See the submodule README for the markup, setup, and privacy details. The worker calls the internal `GET /v1/dashboard` endpoint; no public API publishing is needed.
