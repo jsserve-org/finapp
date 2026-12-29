@@ -119,7 +119,6 @@ struct SyncEngine {
         }
     }
 
-    /// Pure cache-application step, shared by both sync paths.
     func apply(_ changes: [SyncChange], context: ModelContext) throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
@@ -332,9 +331,7 @@ struct SyncEngine {
 @MainActor
 @Observable final class SyncController {
     var isSyncing = false
-    var isOffline = false
     var lastError: String?
-    var lastSyncedAt: Date?
 
     private let engine: SyncEngine
 
@@ -348,12 +345,9 @@ struct SyncEngine {
         defer { isSyncing = false }
         do {
             try await engine.runSync(context: context)
-            isOffline = false
             lastError = nil
-            lastSyncedAt = Date()
             await StockQuoteService.refresh(context: context)
         } catch {
-            isOffline = true
             lastError = error.localizedDescription
         }
     }

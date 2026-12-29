@@ -1,6 +1,14 @@
 import Foundation
 import SwiftData
 
+extension Calendar {
+    static let taipei: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
+        return calendar
+    }()
+}
+
 enum LedgerlyISODate {
     private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let standard = Date.ISO8601FormatStyle()
@@ -95,8 +103,6 @@ struct SyncResponse: Codable {
     let acceptedMutationIds: [String]
 }
 
-/// Mutation payload exchanged with the sync API for accounts, transactions,
-/// and recurring bills.
 struct SyncOperation: Encodable {
     let mutationId: String
     let entity: String
@@ -109,19 +115,12 @@ struct SyncOperation: Encodable {
         var description: String?
         var category: String?
         var recurringPaymentId: String?
-        var includesRecurringPaymentId: Bool
+        var includesRecurringPaymentId: Bool = false
         var account: AccountDTO?
         var transaction: TransactionDTO?
         var recurringPayment: RecurringPaymentDTO?
         var stockHolding: StockHoldingDTO?
         var stockTrade: StockTradeDTO?
-
-        init(description: String? = nil, category: String? = nil, recurringPaymentId: String? = nil, includesRecurringPaymentId: Bool = false, account: AccountDTO? = nil, transaction: TransactionDTO? = nil, recurringPayment: RecurringPaymentDTO? = nil, stockHolding: StockHoldingDTO? = nil, stockTrade: StockTradeDTO? = nil) {
-            self.description = description; self.category = category; self.recurringPaymentId = recurringPaymentId
-            self.includesRecurringPaymentId = includesRecurringPaymentId
-            self.account = account; self.transaction = transaction; self.recurringPayment = recurringPayment
-            self.stockHolding = stockHolding; self.stockTrade = stockTrade
-        }
 
         enum CodingKeys: String, CodingKey { case description; case category; case recurringPaymentId }
         func encode(to encoder: Encoder) throws {
@@ -236,11 +235,6 @@ enum JSONValue: Codable, Equatable {
         case .bool(let value): try box.encode(value)
         case .null: try box.encodeNil()
         }
-    }
-
-    var stringValue: String? {
-        if case .string(let value) = self { return value }
-        return nil
     }
 }
 

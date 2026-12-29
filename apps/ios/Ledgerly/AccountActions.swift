@@ -1,6 +1,8 @@
 import SwiftData
 import SwiftUI
 
+let accountKinds = [("checking", "Checking"), ("savings", "Savings"), ("credit", "Credit card"), ("sharedCredit", "Someone else's card"), ("investment", "Investment"), ("cash", "Cash")]
+
 enum MoneyInput {
     static func minorUnits(_ input: String) -> Int? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
@@ -285,11 +287,7 @@ struct AccountEntryView: View {
                     }
                 }
                 Section("For") {
-                    Picker("Purpose", selection: $expensePurpose) {
-                        Text("Personal").tag("personal")
-                        Text("School").tag("school")
-                        Text("Someone else").tag("someoneElse")
-                    }
+                    ExpensePurposePicker(selection: $expensePurpose)
                     Toggle("I expect reimbursement", isOn: $expectsReimbursement)
                 }
             }
@@ -350,10 +348,6 @@ struct AccountEntryView: View {
             insertion: .move(edge: movesForward ? .trailing : .leading).combined(with: .opacity),
             removal: .move(edge: movesForward ? .leading : .trailing).combined(with: .opacity)
         )
-    }
-
-    private func money(_ amount: Int, _ code: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: code).presentation(.isoCode))
     }
 
     private var parsedAmount: Int {
@@ -569,10 +563,6 @@ struct AccountTransferView: View {
         destinationID = destinations.first?.id ?? ""
     }
 
-    private func money(_ amount: Int, _ code: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: code).presentation(.isoCode))
-    }
-
     private var transferRoute: String {
         guard let source, let destination else { return "Transfer" }
         return "\(source.name) → \(destination.name)"
@@ -662,7 +652,6 @@ struct EditAccountView: View {
     @State private var name: String
     @State private var institution: String
     @State private var kind: String
-    private let kinds = [("checking", "Checking"), ("savings", "Savings"), ("credit", "Credit card"), ("sharedCredit", "Someone else's card"), ("investment", "Investment"), ("cash", "Cash")]
 
     init(account: CachedAccount) {
         self.account = account
@@ -677,7 +666,7 @@ struct EditAccountView: View {
                 Section("Account") {
                     TextField("Name", text: $name)
                     TextField("Institution", text: $institution)
-                    Picker("Type", selection: $kind) { ForEach(kinds, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("Type", selection: $kind) { ForEach(accountKinds, id: \.0) { Text($0.1).tag($0.0) } }
                     LabeledContent("Currency", value: account.currency)
                 }
                 Section { Text("Use Add money, Spend, or Transfer to change the balance so every adjustment has a transaction record.").foregroundStyle(.secondary) }

@@ -205,10 +205,6 @@ struct DashboardView: View {
         }
         return Array(Set(months)).sorted(by: >)
     }
-
-    private func money(_ amount: Int, _ currency: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: currency).presentation(.isoCode))
-    }
 }
 
 private struct CategoryTransactionsView: View {
@@ -217,12 +213,10 @@ private struct CategoryTransactionsView: View {
     @Query(sort: \RecurringPayment.nextDate) private var recurringPayments: [RecurringPayment]
     @State private var selectedTransaction: TransactionSnapshot?
     let category: String
-    let currency: String
     let month: Date
 
     init(category: String, currency: String, month: Date) {
         self.category = category
-        self.currency = currency
         self.month = month
         let calendar = Calendar.current
         let start = calendar.date(from: calendar.dateComponents([.year, .month], from: month)) ?? month
@@ -300,9 +294,5 @@ private struct CategoryTransactionsView: View {
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .contentShape(Rectangle())
-    }
-
-    private func money(_ amount: Int, _ code: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: code).presentation(.isoCode))
     }
 }

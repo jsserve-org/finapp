@@ -92,7 +92,6 @@ struct QuickSpendView: View {
             .listRowBackground(Color.clear)
             Section("Account") {
                 ForEach(accounts) { option in
-                    // Tapping an account moves straight on to the amount.
                     Button {
                         lastAccountID = option.id
                         currency = option.currency
@@ -170,7 +169,7 @@ struct QuickSpendView: View {
             Image(systemName: AppIcon.account(kind: account.kind)).ledgerlyIcon()
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name).font(.headline).foregroundStyle(.primary)
-                Text("\(account.institution) · \((Double(account.amountMinor) / 100).formatted(.currency(code: account.currency).presentation(.isoCode)))")
+                Text("\(account.institution) · \(money(account.amountMinor, account.currency))")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()

@@ -11,25 +11,19 @@ protocol SecretStoring {
 /// `bearerAuth` expectations; values never leave the Keychain in logs.
 struct KeychainStore: SecretStoring {
     let service: String
+    private let tokenAccount = "api-token"
 
     init(service: String = "com.ledgerly.app") {
         self.service = service
     }
 
     func token() -> String? {
-        var query = baseQuery
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        secret(account: tokenAccount)
     }
 
     func saveToken(_ token: String) {
         let data = Data(token.utf8)
-        var query = baseQuery
+        var query = query(account: tokenAccount)
         let attributes: [String: Any] = [kSecValueData as String: data]
 
         let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
@@ -41,7 +35,7 @@ struct KeychainStore: SecretStoring {
     }
 
     func deleteToken() {
-        SecItemDelete(baseQuery as CFDictionary)
+        deleteSecret(account: tokenAccount)
     }
 
     func secret(account: String) -> String? {
@@ -71,10 +65,6 @@ struct KeychainStore: SecretStoring {
 
     func deleteSecret(account: String) {
         SecItemDelete(query(account: account) as CFDictionary)
-    }
-
-    private var baseQuery: [String: Any] {
-        query(account: "api-token")
     }
 
     private func query(account: String) -> [String: Any] {

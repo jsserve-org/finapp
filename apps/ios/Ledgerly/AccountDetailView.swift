@@ -4,7 +4,6 @@ import SwiftUI
 struct AccountDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    let accountID: String
     @Query private var accounts: [CachedAccount]
     @Query(sort: \CachedTransaction.bookedAt, order: .reverse) private var transactions: [CachedTransaction]
     @Query private var recurringPayments: [RecurringPayment]
@@ -18,7 +17,6 @@ struct AccountDetailView: View {
     @State private var showingEdit = false
 
     init(accountID: String) {
-        self.accountID = accountID
         let id = accountID
         _accounts = Query(filter: #Predicate<CachedAccount> { $0.id == id })
         var transactionDescriptor = FetchDescriptor<CachedTransaction>(
@@ -128,10 +126,6 @@ struct AccountDetailView: View {
         } message: {
             Text("This removes the account, its transactions, and linked recurring bills from this device and the sync server.")
         }
-    }
-
-    private func money(_ amount: Int, _ currency: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: currency).presentation(.isoCode))
     }
 
     private func accountAction(_ title: String, symbol: String, color: Color, action: @escaping () -> Void) -> some View {

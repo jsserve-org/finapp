@@ -160,7 +160,6 @@ private struct RootTabView: View {
     @Environment(\.modelContext) private var context
     private enum RootTab: Hashable { case overview, accounts, add, activity, settings }
     @State private var selection = RootTab.overview
-    @State private var previousSelection = RootTab.overview
     @State private var addFlow: AddFlow?
     @State private var dragOpenRequest = 0
 
@@ -191,10 +190,8 @@ private struct RootTabView: View {
         .tint(.blue)
         .onChange(of: selection) { oldValue, newValue in
             if newValue == .add {
-                selection = oldValue == .add ? previousSelection : oldValue
+                selection = oldValue
                 dragOpenRequest += 1
-            } else {
-                previousSelection = newValue
             }
         }
         .overlay(alignment: .bottom) {
@@ -239,7 +236,6 @@ struct NewAccountView: View {
     @State private var kind = "checking"
     @State private var balance = ""
     @State private var currency = SupportedCurrency.defaultCode
-    private let kinds = [("checking", "Checking"), ("savings", "Savings"), ("credit", "Credit card"), ("sharedCredit", "Someone else's card"), ("investment", "Investment"), ("cash", "Cash")]
 
     var body: some View {
         NavigationStack {
@@ -247,7 +243,7 @@ struct NewAccountView: View {
                 Section("Account") {
                     TextField("Name", text: $name)
                     TextField("Institution (optional)", text: $institution)
-                    Picker("Type", selection: $kind) { ForEach(kinds, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("Type", selection: $kind) { ForEach(accountKinds, id: \.0) { Text($0.1).tag($0.0) } }
                 }
                 Section("Opening balance") {
                     TextField("0.00", text: $balance).keyboardType(.decimalPad)
@@ -279,13 +275,7 @@ struct NewAccountView: View {
     }
 
     private var openingBalanceMinor: Int? {
-        let text = balance.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        if text.isEmpty { return 0 }
-        guard text.range(of: #"^[+-]?(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})$"#, options: .regularExpression) != nil,
-              let decimal = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
-        let minor = decimal * 100
-        guard minor >= Decimal(Int.min), minor <= Decimal(Int.max) else { return nil }
-        return NSDecimalNumber(decimal: minor).intValue
+        balance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : MoneyInput.minorUnits(balance)
     }
 
     private func save() {
@@ -360,7 +350,6 @@ struct NewRecurringPaymentView: View {
         _category = State(initialValue: transaction.category ?? "Bills")
     }
 
-    private var availableAccounts: [CachedAccount] { accounts }
     private var selectedAccount: CachedAccount? { accounts.first { $0.id == accountId } }
 
     var body: some View {
@@ -407,7 +396,7 @@ struct NewRecurringPaymentView: View {
             Section("Account") {
                 Picker("Pay from", selection: $accountId) {
                     Text("Not selected").tag("")
-                    ForEach(availableAccounts) { Text("\($0.name) · \($0.currency)").tag($0.id) }
+                    ForEach(accounts) { Text("\($0.name) · \($0.currency)").tag($0.id) }
                 }
             }
         }
@@ -418,7 +407,7 @@ struct NewRecurringPaymentView: View {
             Section { FlowStepHeader(current: 1, total: 4, instruction: "Which account usually pays this bill?") }
                 .listRowBackground(Color.clear)
             Section("Pay from") {
-                ForEach(availableAccounts) { account in
+                ForEach(accounts) { account in
                     Button {
                         accountId = account.id
                         if amount.isEmpty { currency = account.currency }
@@ -466,7 +455,7 @@ struct NewRecurringPaymentView: View {
                 .listRowBackground(Color.clear)
             Section("Summary") {
                 LabeledContent("Account", value: selectedAccount?.name ?? "No account")
-                LabeledContent("Amount", value: recurringMoney(parsedAmount, currency))
+                LabeledContent("Amount", value: money(parsedAmount, currency))
                 LabeledContent("Schedule", value: frequencies.first(where: { $0.0 == frequency })?.1 ?? frequency)
             }
             Section("Bill") { TextField("Name", text: $name); TransactionCategoryPicker(selection: $category) }
@@ -486,7 +475,7 @@ struct NewRecurringPaymentView: View {
             Image(systemName: AppIcon.account(kind: account.kind)).ledgerlyIcon()
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name).font(.headline).foregroundStyle(.primary)
-                Text("\(account.institution) · \(recurringMoney(account.amountMinor, account.currency))").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(account.institution) · \(money(account.amountMinor, account.currency))").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? Color.blue : Color.secondary.opacity(0.45))
@@ -514,10 +503,6 @@ struct NewRecurringPaymentView: View {
             insertion: .move(edge: movesForward ? .trailing : .leading).combined(with: .opacity),
             removal: .move(edge: movesForward ? .leading : .trailing).combined(with: .opacity)
         )
-    }
-
-    private func recurringMoney(_ amount: Int, _ code: String) -> String {
-        (Double(amount) / 100).formatted(.currency(code: code).presentation(.isoCode))
     }
 
     private var parsedAmount: Int {
@@ -556,7 +541,7 @@ struct NewRecurringPaymentView: View {
     }
 
     private func selectDefaultAccount() {
-        if availableAccounts.contains(where: { $0.id == accountId }) { return }
-        accountId = availableAccounts.first(where: { $0.currency == currency })?.id ?? availableAccounts.first?.id ?? ""
+        if accounts.contains(where: { $0.id == accountId }) { return }
+        accountId = accounts.first(where: { $0.currency == currency })?.id ?? accounts.first?.id ?? ""
     }
 }

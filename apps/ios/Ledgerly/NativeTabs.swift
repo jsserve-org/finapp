@@ -94,10 +94,10 @@ struct NativeActivityView: View {
         _transactions = Query(descriptor)
     }
 
-    private var visibleTransactions: [CachedTransaction] {
+    var body: some View {
         let accountsByID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
         let paymentsByID = Dictionary(uniqueKeysWithValues: recurringPayments.map { ($0.id, $0) })
-        return transactions.filter { transaction in
+        let displayedTransactions = transactions.filter { transaction in
             ActivityDateFilter.includes(
                 transaction.bookedDate,
                 filter: dateFilter,
@@ -110,13 +110,7 @@ struct NativeActivityView: View {
                 recurringPayment: transaction.recurringPaymentId.flatMap { paymentsByID[$0] }
             )
         }
-    }
-
-    var body: some View {
-        let displayedTransactions = visibleTransactions
         let displayedTransactionRows = displayedTransactions.prefix(transactionDisplayLimit)
-        let accountsByID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
-        let paymentsByID = Dictionary(uniqueKeysWithValues: recurringPayments.map { ($0.id, $0) })
         NavigationStack {
             List {
                 Section {
@@ -426,10 +420,6 @@ enum TransactionSearch {
         ]
         return fields.contains { $0.localizedCaseInsensitiveContains(needle) }
     }
-}
-
-private func money(_ amount: Int, _ currency: String) -> String {
-    (Double(amount) / 100).formatted(.currency(code: currency).presentation(.isoCode))
 }
 
 struct SubscriptionDetailView: View {

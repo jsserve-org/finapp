@@ -25,13 +25,9 @@ enum StockHistoryParser {
         let data: [[String]]?
         let tables: [Table]?
     }
-    static var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
-        return calendar
-    }
 
     static func parse(_ data: Data) throws -> [StockPricePoint] {
+        let calendar = Calendar.taipei
         let response = try JSONDecoder().decode(Response.self, from: data)
         let tables = response.tables ?? [Table(fields: response.fields ?? [], data: response.data ?? [])]
         return tables.flatMap { table -> [StockPricePoint] in
@@ -65,7 +61,7 @@ actor StockHistoryService {
 
     func load(symbol: String, range: StockHistoryRange, now: Date = Date()) async throws -> [StockPricePoint] {
         guard symbol.range(of: #"^[0-9A-Z]{4,6}$"#, options: .regularExpression) != nil else { return [] }
-        let calendar = StockHistoryParser.calendar
+        let calendar = Calendar.taipei
         let start = range.start(now: now, calendar: calendar)
         var month = calendar.date(from: calendar.dateComponents([.year, .month], from: start))!
         var points: [StockPricePoint] = []

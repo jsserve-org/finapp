@@ -4,7 +4,6 @@ import SwiftUI
 /// Keeping names here prevents a newer SF Symbol from silently rendering blank
 /// on an older phone.
 enum AppIcon {
-    static let overview = "house.fill"
     static let accounts = "building.columns.fill"
     static let insights = "chart.bar.fill"
     static let activity = "list.bullet"
@@ -12,9 +11,7 @@ enum AppIcon {
     static let account = "building.columns.fill"
     static let cash = "wallet.bifold.fill"
     static let recurring = "repeat"
-    static let transaction = "arrow.up.arrow.down.circle.fill"
     static let empty = "tray.fill"
-    static let synced = "checkmark.circle.fill"
 
     static func account(kind: String) -> String {
         switch kind {
