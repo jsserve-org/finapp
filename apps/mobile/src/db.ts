@@ -93,8 +93,9 @@ export function writeSetting(key: string, value: string) { database.runSync("INS
 
 export function createLocalTransaction(input: { accountId: string; description: string; amountMinor: number }) {
   if (!input.description.trim() || !Number.isSafeInteger(input.amountMinor) || input.amountMinor === 0) throw new Error("Enter a description and valid amount");
-  const account = cachedAccounts().find(item => item.id === input.accountId);
-  if (!account) throw new Error("Choose an existing account");
+  const row = database.getFirstSync<{ value: string }>("SELECT value FROM cache WHERE kind = 'account' AND id = ?", input.accountId);
+  const account: Account | null = row ? JSON.parse(row.value) : null;
+  if (!account || account.id !== input.accountId) throw new Error("Choose an existing account");
   const balance = account.balance.amountMinor + input.amountMinor;
   if (!Number.isSafeInteger(balance)) throw new Error("Account balance is too large");
   const now = new Date().toISOString();
