@@ -1,21 +1,18 @@
+import { isRecord } from "./lib";
 import { recurringDate } from "./recurring";
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 const text = (value: unknown): value is string => typeof value === "string";
 const identifier = (value: unknown) => text(value) && value.length > 0;
 const currency = (value: unknown) => text(value) && /^[A-Z]{3}$/.test(value);
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value);
 const timestamp = (value: unknown) => text(value) && recurringDate(value) !== undefined;
-const money = (value: unknown) => object(value) && integer(value.amountMinor) && currency(value.currency);
+const money = (value: unknown) => isRecord(value) && integer(value.amountMinor) && currency(value.currency);
 const optional = (value: unknown, valid: (value: unknown) => boolean) => value == null || valid(value);
 
 /** Validate the merged value before publishing a record that native clients must decode. */
 export function validateSyncValue(entity: string, id: string, value: unknown): asserts value is Record<string, unknown> {
   const invalid = () => { throw new Error(`INVALID_SYNC_VALUE: ${entity} ${id}`); };
-  if (!object(value) || value.id !== id) return invalid();
+  if (!isRecord(value) || value.id !== id) return invalid();
   if (entity === "account") {
     if (!text(value.name) || !text(value.institution) || !text(value.kind) || !money(value.balance) || !timestamp(value.updatedAt)) invalid();
   } else if (entity === "recurringPayment") {

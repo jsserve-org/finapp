@@ -1,6 +1,6 @@
 import { mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { addChange, requireSession } from "./lib";
+import { addChange, isRecord, requireSession } from "./lib";
 import { mergeTransactionValue } from "./transactionMerge";
 import { generateForUser, linkPayment, recurringDate } from "./recurring";
 import { validateSyncValue } from "./syncValue";
@@ -22,7 +22,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
   for (const operation of args.operations.slice(0, 100)) {
     const prior = await ctx.db.query("mutations").withIndex("by_user_mutation", (q) => q.eq("userId", session.userId).eq("mutationId", operation.mutationId)).unique();
     if (prior) { acceptedMutationIds.push(operation.mutationId); continue; }
-    if (operation.action === "upsert" && (!operation.value || typeof operation.value !== "object" || Array.isArray(operation.value))) throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
+    if (operation.action === "upsert" && !isRecord(operation.value)) throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
     if (operation.entity === "account" && operation.action === "delete") {
       const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       if (account) await ctx.db.delete(account._id);
@@ -119,13 +119,11 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
       if (operation.action === "delete") {
         if (record) await ctx.db.patch(record._id, { deleted: true, version: record.version + 1 });
         await addChange(ctx, session.userId, operation.entity, operation.entityId, "delete", null);
-      } else if (operation.value?.id === operation.entityId) {
+      } else {
         validateSyncValue(operation.entity, operation.entityId, operation.value);
         if (record) await ctx.db.patch(record._id, { value: operation.value, deleted: false, version: record.version + 1 });
         else await ctx.db.insert(table, { userId: session.userId, externalId: operation.entityId, value: operation.value, version: 1, deleted: false });
         await addChange(ctx, session.userId, operation.entity, operation.entityId, "upsert", operation.value);
-      } else {
-        throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
       }
       await ctx.db.insert("mutations", { userId: session.userId, mutationId: operation.mutationId });
       acceptedMutationIds.push(operation.mutationId);
@@ -149,7 +147,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
       validateSyncValue(operation.entity, operation.entityId, { ...transaction?.value, ...operation.value });
       operation.value = await linkPayment(ctx, session.userId, { ...transaction?.value, ...operation.value });
     }
-    if (!transaction && operation.entity === "transaction" && operation.action === "upsert" && operation.value?.id === operation.entityId && operation.value?.accountId && operation.value?.amount) {
+    if (!transaction && operation.action === "upsert" && operation.value?.id === operation.entityId && operation.value?.accountId && operation.value?.amount) {
       const value = {
         ...operation.value,
         categoryUserEdited: session.actor === "user" && Object.hasOwn(operation.value, "category"),
