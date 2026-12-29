@@ -452,7 +452,7 @@ struct TransactionDetailView: View {
 
     private func linkReimbursement(_ candidateID: String) {
         guard let expense = fetchTransaction(), let payment = fetchTransaction(id: candidateID) else { return }
-        ReimbursementService.link(expense, to: payment, context: context)
+        ReimbursementService.link([expense], to: payment, context: context)
         refreshTransaction()
     }
 
@@ -559,6 +559,18 @@ private struct LinkedTransactionCandidate: Identifiable, Hashable {
     }
 }
 
+@ViewBuilder
+private func candidateDetails(_ candidate: LinkedTransactionCandidate, amountColor: Color) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+        Text(candidate.title).font(.headline).foregroundStyle(.primary)
+        Text("\(candidate.accountName) · \(candidate.date?.formatted(date: .abbreviated, time: .omitted) ?? "Unknown date")")
+            .font(.subheadline).foregroundStyle(.secondary)
+    }
+    Spacer()
+    Text(money(candidate.amountMinor, candidate.currency))
+        .fontWeight(.semibold).foregroundStyle(amountColor)
+}
+
 private struct LinkedTransactionPicker: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
@@ -574,14 +586,7 @@ private struct LinkedTransactionPicker: View {
                         HStack(spacing: 12) {
                             Image(systemName: PaymentIcon.symbol(title: candidate.title, category: nil, amountMinor: candidate.amountMinor))
                                 .ledgerlyIcon(color: PaymentIcon.color(amountMinor: candidate.amountMinor))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(candidate.title).font(.headline).foregroundStyle(.primary)
-                                Text("\(candidate.accountName) · \(candidate.date?.formatted(date: .abbreviated, time: .omitted) ?? "Unknown date")")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(money(candidate.amountMinor, candidate.currency))
-                                .fontWeight(.semibold).foregroundStyle(PaymentIcon.color(amountMinor: candidate.amountMinor))
+                            candidateDetails(candidate, amountColor: PaymentIcon.color(amountMinor: candidate.amountMinor))
                         }
                     }
                     .buttonStyle(.plain)
@@ -633,14 +638,7 @@ private struct ReimbursedExpensesPicker: View {
                                 Image(systemName: selection.contains(candidate.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
                                     .foregroundStyle(selection.contains(candidate.id) ? Color.accentColor : .secondary)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(candidate.title).font(.headline).foregroundStyle(.primary)
-                                    Text("\(candidate.accountName) · \(candidate.date?.formatted(date: .abbreviated, time: .omitted) ?? "Unknown date")")
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(money(candidate.amountMinor, candidate.currency))
-                                    .fontWeight(.semibold).foregroundStyle(.red)
+                                candidateDetails(candidate, amountColor: .red)
                             }
                         }
                         .buttonStyle(.plain)
@@ -755,11 +753,7 @@ private struct EditTransactionView: View {
                     Picker("Account", selection: $accountID) {
                         ForEach(compatibleAccounts) { account in Text(account.name).tag(account.id) }
                     }
-                    Picker("Purpose", selection: $expensePurpose) {
-                        Text("Personal").tag("personal")
-                        Text("School").tag("school")
-                        Text("Someone else").tag("someoneElse")
-                    }
+                    ExpensePurposePicker(selection: $expensePurpose)
                     if isMoneyOut, transaction.reimbursementStatus != "reimbursed" {
                         Toggle("I expect reimbursement", isOn: $reimbursable)
                     }
@@ -946,10 +940,6 @@ func enqueueFullTransaction(context: ModelContext, transactionID: String) {
     if !pending.contains(where: { $0.entityId == transactionID }) {
         context.insert(PendingTransactionCreate(entityId: transactionID))
     }
-}
-
-private func money(_ amount: Int, _ currency: String) -> String {
-    (Double(amount) / 100).formatted(.currency(code: currency).presentation(.isoCode))
 }
 
 private func absoluteMoney(_ amount: Int, _ currency: String) -> String {

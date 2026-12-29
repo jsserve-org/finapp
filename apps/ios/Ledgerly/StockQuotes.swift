@@ -71,8 +71,7 @@ enum StockQuoteParser {
     /// Republic of China calendar, e.g. "1151105" is 2026-11-05.
     private static func date(rocDate: String) -> Date? {
         guard rocDate.count == 7, let value = Int(rocDate) else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
+        let calendar = Calendar.taipei
         let year = value / 10_000 + 1911, month = value / 100 % 100, day = value % 100
         guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
               calendar.component(.year, from: date) == year,

@@ -16,10 +16,11 @@ final class SyncEngineTests: XCTestCase {
         engine = SyncEngine(api: APIClient.shared)
     }
 
+    private func word(_ text: String, _ x: Double, _ y: Double) -> StockScreenshotText {
+        StockScreenshotText(text: text, box: CGRect(x: x - 0.02, y: y - 0.01, width: 0.04, height: 0.02))
+    }
+
     func testScreenshotPreservesETFCodeAndRejectsLeveragedPositions() {
-        func word(_ text: String, _ x: Double, _ y: Double) -> StockScreenshotText {
-            StockScreenshotText(text: text, box: CGRect(x: x - 0.02, y: y - 0.01, width: 0.04, height: 0.02))
-        }
         let headers = [word("商品", 0.1, 0.8), word("交易類別", 0.3, 0.8), word("庫存股數", 0.5, 0.8), word("成交均價", 0.7, 0.8), word("市價", 0.9, 0.8)]
         for type in ["現股", "融資", "融券"] {
             let values = [word("00679B", 0.1, 0.6), word(type, 0.3, 0.6), word("1,000", 0.5, 0.6), word("25.5", 0.7, 0.6), word("27", 0.9, 0.6)]
@@ -60,7 +61,7 @@ final class SyncEngineTests: XCTestCase {
         let listed = Data(#"{"fields":["日期","成交股數","收盤價"],"data":[["115/10/02","2000","1,250.50"],["115/10/01","1000","1,200"],["115/10/03","0","--"],["115/10/04","0","nan"]]}"#.utf8)
         let points = try StockHistoryParser.parse(listed)
         XCTAssertEqual(points.map(\.price), [1200, 1250.5])
-        XCTAssertEqual(StockHistoryParser.calendar.component(.year, from: points[0].date), 2026)
+        XCTAssertEqual(Calendar.taipei.component(.year, from: points[0].date), 2026)
         let otc = Data(#"{"tables":[{"fields":["日 期","成交張數","收盤"],"data":[["115/10/01","380","18.60"],["115/02/30","0","99"],["115/10/02","1","-1"]]}]}"#.utf8)
         XCTAssertEqual(try StockHistoryParser.parse(otc).map(\.price), [18.6])
         XCTAssertTrue(try StockHistoryParser.parse(Data(#"{"stat":"No data"}"#.utf8)).isEmpty)
@@ -68,7 +69,7 @@ final class SyncEngineTests: XCTestCase {
     }
 
     func testStockHistoryRangesUseTaiwanCalendarAcrossYearBoundary() throws {
-        let calendar = StockHistoryParser.calendar
+        let calendar = Calendar.taipei
         let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 5)))
         let start = StockHistoryRange.week.start(now: now, calendar: calendar)
         XCTAssertEqual(calendar.component(.year, from: start), 2025)
@@ -89,9 +90,6 @@ final class SyncEngineTests: XCTestCase {
     }
 
     func testStockScreenshotTableKeepsColumnsAndRedactedRowsSeparate() {
-        func word(_ text: String, _ x: Double, _ y: Double) -> StockScreenshotText {
-            StockScreenshotText(text: text, box: CGRect(x: x - 0.02, y: y - 0.01, width: 0.04, height: 0.02))
-        }
         let words = [
             word("商品", 0.18, 0.8), word("父易類別", 0.24, 0.8),
             word("庫仔股數", 0.30, 0.8), word("成交均價", 0.36, 0.8),
@@ -527,7 +525,7 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(transactions[0].title, "Coffee")
         XCTAssertEqual(transactions[0].amountMinor, -450)
         XCTAssertEqual(transactions[0].version, 6)
-        XCTAssertEqual(transactions[0].bookedDate?.timeIntervalSince1970 ?? 0, 1_789_994_400, accuracy: 86_400)
+        XCTAssertEqual(transactions[0].bookedDate, Date(timeIntervalSince1970: 1_789_984_800))
     }
 
     func testApplyHandlesFullSyncPageInOneBatch() throws {
@@ -660,7 +658,6 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertNil(tpex[1].changeMinor)
     }
 
-    @MainActor
     func testQuoteApplyUpdatesTaiwanHoldingsAndOnlyFillsPlaceholderNames() {
         let date = Date(timeIntervalSince1970: 0)
         let quotes = [
@@ -986,7 +983,7 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertTrue(json.contains("\"entity\":\"transaction\""))
         XCTAssertTrue(json.contains("\"description\":\"Renamed\""))
         XCTAssertTrue(json.contains("\"category\":\"Food\""))
-        XCTAssertEqual(mutation.mutationId.count, 36, "API requires UUID mutation ids")
+        XCTAssertNotNil(UUID(uuidString: mutation.mutationId))
     }
 
     func testPendingMutationDeleteOmitsValue() throws {
@@ -1087,7 +1084,7 @@ final class SyncEngineTests: XCTestCase {
         expense.reimbursementStatus = "pending"
         let payment = transaction(title: "Dad paid me", amountMinor: 2_000, currency: "TWD", accountID: account.id, category: "Transfer")
         context.insert(account); context.insert(expense); context.insert(payment)
-        ReimbursementService.link(expense, to: payment, context: context)
+        ReimbursementService.link([expense], to: payment, context: context)
         XCTAssertEqual(account.amountMinor, 50_000)
         XCTAssertEqual(expense.reimbursementStatus, "reimbursed")
         XCTAssertEqual(expense.reimbursementTransactionId, payment.id)
@@ -1119,8 +1116,8 @@ final class SyncEngineTests: XCTestCase {
         let payment = transaction(title: "Dad paid me", amountMinor: 4_000, currency: "TWD", accountID: account.id, category: "Transfer")
         context.insert(account); context.insert(lunch); context.insert(supplies); context.insert(payment)
 
-        ReimbursementService.link(lunch, to: payment, context: context)
-        ReimbursementService.link(supplies, to: payment, context: context)
+        ReimbursementService.link([lunch], to: payment, context: context)
+        ReimbursementService.link([supplies], to: payment, context: context)
 
         XCTAssertEqual(lunch.reimbursementTransactionId, payment.id)
         XCTAssertEqual(supplies.reimbursementTransactionId, payment.id)

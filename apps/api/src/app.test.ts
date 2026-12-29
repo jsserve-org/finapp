@@ -76,8 +76,12 @@ describe("health", () => {
     ]);
   });
 
-  it("protects sync routes", async () => {
-    const response = await app.request("/v1/accounts");
+  it("protects sync and dashboard routes", async () => {
+    const response = await app.request("/v1/sync", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ protocolVersion: 2, operations: [] }),
+    });
     expect(response.status).toBe(401);
     expect((await app.request("/v1/dashboard")).status).toBe(401);
   });

@@ -79,11 +79,6 @@ enum TransactionMerger {
 
 enum ReimbursementService {
     @MainActor
-    static func link(_ original: CachedTransaction, to reimbursement: CachedTransaction, context: ModelContext) {
-        link([original], to: reimbursement, context: context)
-    }
-
-    @MainActor
     static func link(_ originals: [CachedTransaction], to reimbursement: CachedTransaction, context: ModelContext) {
         let eligible = originals.filter {
             $0.amountMinor < 0 &&

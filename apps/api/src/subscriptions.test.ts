@@ -5,13 +5,17 @@ import { belongsToOccurrence, generateForUser, linkPayment, nextOccurrence } fro
 import { exchange } from "../../convex/convex/sync";
 import { create as createBill } from "../../convex/convex/bills";
 
+const exchangeHandler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<{ acceptedMutationIds: string[] }> })._handler;
+
 type Row = Record<string, unknown> & { _id: string };
-function fixture() {
+function fixture(actor: "user" | "automation" = "user") {
   const rows: Record<string, Row[]> = {
     users: [{ _id: "user", nextSequence: 0 }],
     accounts: [{ _id: "account", userId: "user", externalId: "cash", value: { balance: { amountMinor: 10000, currency: "TWD" } } }],
     recurringPayments: [{ _id: "bill", userId: "user", externalId: "netflix", version: 1, deleted: false, value: { name: "Netflix", accountId: "cash", currency: "USD", amountMinor: 1500, frequency: "monthly", nextDate: "2026-01-31T00:00:00+08:00", category: "Entertainment", isActive: true } }],
-    transactions: [], changes: [], mutations: [], sessions: [{ _id: "session", userId: "user", tokenHash: "fixture", expiresAt: Date.now() + 60_000 }],
+    transactions: [], changes: [], mutations: [],
+    sessions: actor === "user" ? [{ _id: "session", userId: "user", tokenHash: "fixture", expiresAt: Date.now() + 60_000 }] : [],
+    apiKeys: actor === "automation" ? [{ _id: "key", userId: "user", tokenHash: "fixture" }] : [],
   };
   const ctx = { db: {
     query: (table: string) => ({ withIndex: (_name: string, callback: (q: { eq: (field: string, value: unknown) => unknown }) => void) => {
@@ -68,13 +72,12 @@ test("early real payments suppress an estimate and already-linked payments recon
 });
 
 test("exchange preserves an explicit unlink when an importer omits the field", async () => {
-  const { ctx, rows, userId } = fixture();
+  const { ctx, rows, userId } = fixture("automation");
   (rows.recurringPayments[0].value as Record<string, unknown>).nextDate = "2099-01-31T00:00:00+08:00";
   const value = { id: "real", accountId: "cash", description: "Netflix.com", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: "2026-01-31T01:00:00+08:00", pending: false, updatedAt: "2026-01-31T01:00:00+08:00" };
   rows.transactions.push({ _id: "real", externalId: "real", userId, version: 1, deleted: false, value: { ...value, recurringPaymentId: null } });
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "reimport", entity: "transaction", action: "upsert", entityId: "real", value, baseVersion: 0 }] });
-  expect(rows.transactions[0].value).toMatchObject({ recurringPaymentId: null });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "reimport", entity: "transaction", action: "upsert", entityId: "real", value, baseVersion: 0 }] });
+  expect(rows.transactions[0]).toMatchObject({ version: 2, value: { recurringPaymentId: null } });
 });
 
 test("an imported payment links and removes its expected record", async () => {
@@ -150,16 +153,19 @@ test("malformed schedule date types never generate or advance bills", async () =
 });
 
 test("late imports cannot restore transaction tombstones or missing-account history", async () => {
-  for (const deleted of [true, false]) {
-    const { ctx, rows, userId } = fixture();
+  for (const reason of ["deleted transaction", "missing account"]) {
+    const { ctx, rows, userId } = fixture("automation");
     (rows.recurringPayments[0].value as Record<string, unknown>).isActive = false;
-    const value = { id: "real", accountId: "cash", description: "Netflix", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: "2026-01-31T00:00:00Z" };
-    rows.transactions.push({ _id: "real", externalId: "real", userId, version: 1, deleted: true, value: deleted ? null : value });
-    if (!deleted) rows.accounts.length = 0;
-    const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<{ acceptedMutationIds: string[] }> })._handler;
-    const result = await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "late", entity: "transaction", action: "upsert", entityId: "real", value, baseVersion: 0 }] });
+    const value = { id: "real", accountId: "cash", description: "Netflix", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: "2026-01-31T00:00:00Z", pending: false, updatedAt: "2026-01-31T00:00:00Z" };
+    if (reason === "deleted transaction") {
+      rows.transactions.push({ _id: "real", externalId: "real", userId, version: 1, deleted: true, value: null });
+    } else {
+      rows.accounts.length = 0;
+    }
+    const before = structuredClone(rows.transactions);
+    const result = await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "late", entity: "transaction", action: "upsert", entityId: "real", value, baseVersion: 0 }] });
     expect(result.acceptedMutationIds).toEqual(["late"]);
-    expect(rows.transactions[0].deleted).toBe(true);
+    expect(rows.transactions).toEqual(before);
     expect(rows.changes).toContainEqual(expect.objectContaining({ entityId: "real", action: "delete" }));
   }
 });
@@ -168,8 +174,7 @@ test("bill deletion removes estimates and retains unlinked actual payment histor
   const { ctx, rows, userId } = fixture();
   await generateForUser(ctx, userId, Date.parse("2026-01-31T00:00:00+08:00"));
   rows.transactions.push({ _id: "actual", userId, externalId: "actual", deleted: false, version: 1, value: { id: "actual", recurringPaymentId: "netflix", amount: { amountMinor: -1500, currency: "USD" } } });
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "delete-bill", entity: "recurringPayment", action: "delete", entityId: "netflix", baseVersion: 0 }] });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "delete-bill", entity: "recurringPayment", action: "delete", entityId: "netflix", baseVersion: 0 }] });
   expect(rows.transactions[0].deleted).toBe(true);
   expect(rows.transactions[1]).toMatchObject({ deleted: false, value: { recurringPaymentId: null } });
 });
@@ -179,8 +184,7 @@ test("changing the schedule replaces stale estimates rather than counting them a
   (rows.recurringPayments[0].value as Record<string, unknown>).nextDate = "2099-01-31T00:00:00+08:00";
   await generateForUser(ctx, userId, Date.parse("2099-01-31T00:00:00+08:00"));
   const value = { ...(rows.recurringPayments[0].value as Record<string, unknown>), id: "netflix", nextDate: "2099-02-15T00:00:00+08:00", scheduleAnchorDay: 15 };
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "reschedule", entity: "recurringPayment", action: "upsert", entityId: "netflix", value, baseVersion: 0 }] });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "reschedule", entity: "recurringPayment", action: "upsert", entityId: "netflix", value, baseVersion: 0 }] });
   await generateForUser(ctx, userId, Date.parse("2099-02-16T00:00:00+08:00"));
   expect(rows.transactions.filter((row) => !row.deleted)).toHaveLength(1);
   expect(rows.transactions.find((row) => !row.deleted)?.value).toMatchObject({ bookedAt: "2099-02-14T16:00:00.000Z" });
@@ -190,8 +194,7 @@ test("resuming a paused server bill does not backfill its paused months", async 
   const { ctx, rows } = fixture();
   const value = rows.recurringPayments[0].value as Record<string, unknown>;
   value.isActive = false;
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "resume", entity: "recurringPayment", action: "upsert", entityId: "netflix", value: { ...value, id: "netflix", isActive: true }, baseVersion: 0 }] });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "resume", entity: "recurringPayment", action: "upsert", entityId: "netflix", value: { ...value, id: "netflix", isActive: true }, baseVersion: 0 }] });
   expect(rows.transactions.length).toBeLessThanOrEqual(1);
   expect(rows.transactions.every((row) => Date.parse(String((row.value as Record<string, unknown>).bookedAt)) > Date.now() - 60_000)).toBe(true);
 });
@@ -209,8 +212,7 @@ test("partial balance updates preserve concurrent account metadata", async () =>
   const { ctx, rows } = fixture();
   (rows.recurringPayments[0].value as Record<string, unknown>).isActive = false;
   rows.accounts[0].value = { id: "cash", name: "Renamed on iPhone", institution: "Personal", kind: "cash", balance: { amountMinor: 10000, currency: "TWD" }, updatedAt: "2026-01-31T01:00:00+08:00" };
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "balance", entity: "account", action: "upsert", entityId: "cash", value: { id: "cash", balance: { amountMinor: 20000, currency: "TWD" } }, baseVersion: 0 }] });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "balance", entity: "account", action: "upsert", entityId: "cash", value: { id: "cash", balance: { amountMinor: 20000, currency: "TWD" } }, baseVersion: 0 }] });
   expect(rows.accounts[0].value).toMatchObject({ name: "Renamed on iPhone", institution: "Personal", balance: { amountMinor: 20000 } });
 });
 
@@ -224,26 +226,23 @@ test("malformed sync records fail explicitly before entering the change feed", a
     { entity: "transaction", entityId: "new", value: { id: "new", accountId: "cash", description: "Bad", amount: { amountMinor: -100, currency: "TWD" }, bookedAt: "bad", pending: false, updatedAt: "2026-01-31T00:00:00Z" } },
     { entity: "stockHolding", entityId: "stock", value: { id: "stock", quantity: "bad" } },
     { entity: "stockTrade", entityId: "trade" },
+    { entity: "stockTrade", entityId: "trade", value: { id: "wrong", holdingId: "stock", symbol: "2330", currency: "TWD", quantity: 1, side: "buy", priceMinor: 100, feesMinor: 0, tradedAt: "2026-01-31T00:00:00Z" } },
   ];
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
   for (const sample of samples) {
     const { ctx, rows } = fixture();
-    await expect(handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ ...sample, mutationId: "malformed", action: "upsert", baseVersion: 0 }] })).rejects.toThrow("INVALID_SYNC_VALUE");
+    await expect(exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ ...sample, mutationId: "malformed", action: "upsert", baseVersion: 0 }] })).rejects.toThrow("INVALID_SYNC_VALUE");
     expect(rows.changes).toHaveLength(0);
     expect(rows.mutations).toHaveLength(0);
   }
 });
 
 test("stale full automation payloads cannot undo explicit unlinks or remove estimates", async () => {
-  const { ctx, rows, userId } = fixture();
-  rows.sessions.length = 0;
-  rows.apiKeys = [{ _id: "key", userId, tokenHash: "fixture" }];
+  const { ctx, rows, userId } = fixture("automation");
   (rows.recurringPayments[0].value as Record<string, unknown>).nextDate = "2099-01-31T00:00:00+08:00";
   const value = { id: "real", accountId: "cash", description: "Netflix", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: "2026-01-31T00:00:00Z", pending: false, updatedAt: "2026-01-31T00:00:00Z" };
   rows.transactions.push({ _id: "real", userId, externalId: "real", value: { ...value, recurringPaymentId: null }, deleted: false, version: 1 });
   rows.transactions.push({ _id: "estimate", userId, externalId: "estimate", value: { ...value, id: "estimate", source: "subscription", pending: true, recurringPaymentId: "netflix" }, deleted: false, version: 1 });
-  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
-  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "stale", entity: "transaction", entityId: "real", action: "upsert", value: { ...value, recurringPaymentId: "netflix" }, baseVersion: 0 }] });
-  expect(rows.transactions[0].value).toMatchObject({ recurringPaymentId: null });
+  await exchangeHandler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "stale", entity: "transaction", entityId: "real", action: "upsert", value: { ...value, recurringPaymentId: "netflix" }, baseVersion: 0 }] });
+  expect(rows.transactions[0]).toMatchObject({ version: 2, value: { recurringPaymentId: null } });
   expect(rows.transactions[1].deleted).toBe(false);
 });

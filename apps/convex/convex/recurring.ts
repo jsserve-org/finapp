@@ -3,16 +3,12 @@ import { makeFunctionReference } from "convex/server";
 import { internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { addChange } from "./lib";
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { addChange, isRecord } from "./lib";
 
 export async function linkPayment(ctx: MutationCtx, userId: Id<"users">, input: Record<string, unknown>, cache?: { payments: Doc<"recurringPayments">[]; transactions: Doc<"transactions">[] }) {
   if (input.source === "subscription" || input.recurringPaymentId === null || typeof input.accountId !== "string" || typeof input.bookedAt !== "string" || !Number.isFinite(Date.parse(input.bookedAt))) return input;
-  const money = object(input.originalAmount) ? input.originalAmount : input.amount;
-  if (!object(money) || typeof money.amountMinor !== "number" || money.amountMinor >= 0) return input;
+  const money = isRecord(input.originalAmount) ? input.originalAmount : input.amount;
+  if (!isRecord(money) || typeof money.amountMinor !== "number" || money.amountMinor >= 0) return input;
   const amountMinor = money.amountMinor;
   const payments = cache?.payments ?? await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   const words = String(input.description ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
@@ -80,7 +76,7 @@ export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now
   const payments = await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   for (const transaction of transactions) {
-    if (transaction.deleted || !object(transaction.value) || transaction.value.recurringPaymentId === null || transaction.value.source === "subscription") continue;
+    if (transaction.deleted || !isRecord(transaction.value) || transaction.value.recurringPaymentId === null || transaction.value.source === "subscription") continue;
     const linked = await linkPayment(ctx, userId, transaction.value, { payments, transactions });
     if (linked.recurringPaymentId && linked.recurringPaymentId !== transaction.value.recurringPaymentId) {
       transaction.value = linked;
@@ -92,7 +88,7 @@ export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now
     const value = payment.value;
     if (payment.deleted || !value?.isActive || !value.accountId || !Number.isSafeInteger(value.amountMinor) || value.amountMinor <= 0 || !["weekly", "everyTwoWeeks", "monthly", "yearly", "everyTwoYears"].includes(value.frequency)) continue;
     const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", userId).eq("externalId", value.accountId)).unique();
-    if (!account || !object(account.value) || !object(account.value.balance) || typeof account.value.balance.currency !== "string") continue;
+    if (!account || !isRecord(account.value) || !isRecord(account.value.balance) || typeof account.value.balance.currency !== "string") continue;
     let due = recurringDate(value.nextDate);
     if (!due || due.getTime() > now) continue;
     const anchorDay = validAnchor(value.scheduleAnchorDay, due);

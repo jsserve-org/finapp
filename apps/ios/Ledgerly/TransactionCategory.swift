@@ -43,23 +43,14 @@ struct TransactionCategoryPicker: View {
     }
 }
 
-struct MoneyEntryRow: View {
-    let label: String
-    @Binding var amount: String
-    @Binding var currency: String
+struct ExpensePurposePicker: View {
+    @Binding var selection: String
 
     var body: some View {
-        HStack(spacing: 10) {
-            TextField(label, text: $amount)
-                .keyboardType(.decimalPad)
-            Picker("Currency", selection: $currency) {
-                ForEach(SupportedCurrency.all) { option in
-                    Text(option.code).tag(option.code)
-                }
-            }
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityLabel("Currency")
+        Picker("Purpose", selection: $selection) {
+            Text("Personal").tag("personal")
+            Text("School").tag("school")
+            Text("Someone else").tag("someoneElse")
         }
     }
 }

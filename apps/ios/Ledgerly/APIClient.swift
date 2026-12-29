@@ -49,8 +49,6 @@ struct CreatedAPIKey: Codable, Identifiable, Equatable {
     let createdAt: Double
 }
 
-/// Actor wrapping all calls to the Docker Compose API. Endpoint shapes match
-/// `apps/api/src/app.ts` and `apps/api/src/routes/sync.ts`.
 actor APIClient {
     static let shared = APIClient()
 
@@ -63,14 +61,10 @@ actor APIClient {
         self.session = session
     }
 
-    private func token() -> String {
-        KeychainStore().token() ?? ""
-    }
-
     private func makeRequest(path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
         var request = URLRequest(url: (configuredBaseURL ?? AppConfig.baseURL).appending(path: path))
         request.httpMethod = method
-        let bearer = token()
+        let bearer = KeychainStore().token() ?? ""
         if !bearer.isEmpty { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

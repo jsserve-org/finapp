@@ -31,3 +31,7 @@ struct SupportedCurrency: Identifiable, Hashable {
         return all.contains(where: { $0.code == localCode }) ? localCode ?? "USD" : "USD"
     }
 }
+
+func money(_ amount: Int, _ currency: String) -> String {
+    (Double(amount) / 100).formatted(.currency(code: currency).presentation(.isoCode))
+}

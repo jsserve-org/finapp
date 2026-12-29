@@ -3,17 +3,12 @@ import SwiftData
 
 struct RecurringPaymentMatch {
     let payment: RecurringPayment
-    let score: Int
     let shouldAutoLink: Bool
 }
 
 enum RecurringPaymentMatcher {
     static func linkablePayments(accountID: String, payments: [RecurringPayment]) -> [RecurringPayment] {
         payments.filter { $0.isActive && ($0.accountId == nil || $0.accountId == accountID) }
-    }
-
-    static func compatiblePayments(for transaction: CachedTransaction, payments: [RecurringPayment]) -> [RecurringPayment] {
-        compatiblePayments(currency: transaction.originalCurrency ?? transaction.currency, accountID: transaction.accountId, payments: payments)
     }
 
     static func compatiblePayments(currency: String, accountID: String, payments: [RecurringPayment]) -> [RecurringPayment] {
@@ -42,7 +37,7 @@ enum RecurringPaymentMatcher {
         let automatic = compatiblePayments(currency: currency, accountID: accountID, payments: payments).filter {
             $0.accountId == accountID && amountMinor < 0 && Double(amountMinor).magnitude == Double($0.amountMinor) && !words(in: title).isDisjoint(with: words(in: $0.name))
         }
-        return RecurringPaymentMatch(payment: best.0, score: best.1, shouldAutoLink: automatic.count == 1 && automatic.first?.id == best.0.id)
+        return RecurringPaymentMatch(payment: best.0, shouldAutoLink: automatic.count == 1 && automatic.first?.id == best.0.id)
     }
 
     private static func score(title: String, amountMinor: Int, accountID: String, category: String?, payment: RecurringPayment) -> Int {
@@ -106,13 +101,8 @@ enum SubscriptionScheduler {
         }
     }
 
-    static var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
-        return calendar
-    }
-
     static func nextDate(after date: Date, frequency: String, anchorDay: Int, direction: Int = 1) -> Date? {
+        let calendar = Calendar.taipei
         if frequency == "weekly" || frequency == "everyTwoWeeks" {
             return calendar.date(byAdding: .day, value: direction * (frequency == "weekly" ? 7 : 14), to: date)
         }
@@ -147,7 +137,7 @@ enum SubscriptionScheduler {
         }
         for payment in payments where payment.isActive && payment.amountMinor > 0 && payment.nextDate <= now {
             guard let account = accounts.first(where: { $0.id == payment.accountId }) else { continue }
-            if !(1...31).contains(payment.scheduleAnchorDay) { payment.scheduleAnchorDay = calendar.component(.day, from: payment.nextDate) }
+            if !(1...31).contains(payment.scheduleAnchorDay) { payment.scheduleAnchorDay = Calendar.taipei.component(.day, from: payment.nextDate) }
             var count = 0
             let previousDate = payment.nextDate
             while payment.nextDate <= now && count < 36 {

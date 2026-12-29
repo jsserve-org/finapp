@@ -1,6 +1,10 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export async function requireSession(ctx: QueryCtx | MutationCtx, tokenHash: string, _now: number) {
   const session = await ctx.db.query("sessions").withIndex("by_token", (q) => q.eq("tokenHash", tokenHash)).unique();
   if (session && !session.revokedAt && session.expiresAt > Date.now()) return { ...session, actor: "user" as const };
@@ -15,5 +19,4 @@ export async function addChange(ctx: MutationCtx, userId: Id<"users">, entity: s
   const sequence = user.nextSequence + 1;
   await ctx.db.patch(userId, { nextSequence: sequence });
   await ctx.db.insert("changes", { userId, sequence, entity, entityId, action, value });
-  return sequence;
 }
