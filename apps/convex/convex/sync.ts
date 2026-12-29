@@ -184,7 +184,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
     await ctx.db.insert("mutations", { userId: session.userId, mutationId: operation.mutationId });
     acceptedMutationIds.push(operation.mutationId);
   }
-  await generateForUser(ctx, session.userId, Date.now());
+  await generateForUser(ctx, session.userId, Date.now(), paymentCache.payments);
   const after = Number(args.cursor) || 0;
   const changes = await ctx.db.query("changes").withIndex("by_user_sequence", (q) => q.eq("userId", session.userId).gt("sequence", after)).take(500);
   await repairChanges(ctx, session.userId, changes);

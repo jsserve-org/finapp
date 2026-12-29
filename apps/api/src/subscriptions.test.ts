@@ -254,7 +254,7 @@ function expense(id: string) {
   return { mutationId: id, entity: "transaction", action: "upsert", entityId: id, value, baseVersion: 0 };
 }
 
-test("a full expense batch loads subscriptions once for linking", async () => {
+test("a full expense batch loads subscriptions once for linking and generation", async () => {
   const { ctx, rows } = fixture();
   rows.recurringPayments.length = 0;
   const query = spyOn(ctx.db, "query");
@@ -262,8 +262,7 @@ test("a full expense batch loads subscriptions once for linking", async () => {
   const operations = Array.from({ length: 100 }, (_, i) => expense("purchase-" + i));
   await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations });
   expect(rows.transactions).toHaveLength(100);
-  // One read for linking, plus the independent generation pass.
-  expect(query.mock.calls.filter(([table]) => table === "recurringPayments")).toHaveLength(2);
+  expect(query.mock.calls.filter(([table]) => table === "recurringPayments")).toHaveLength(1);
 });
 
 test("later expenses see subscriptions created in the same exchange", async () => {
@@ -277,4 +276,15 @@ test("later expenses see subscriptions created in the same exchange", async () =
   ] });
   // Inspect the initial change, before generation can repair missing links.
   expect(rows.changes.find(change => change.entityId === "after")?.value).toMatchObject({ recurringPaymentId: "netflix" });
+});
+
+test("generation sees a subscription added by the last operation", async () => {
+  const { ctx, rows } = fixture();
+  const value = { ...rows.recurringPayments.pop()!.value as Record<string, unknown>, id: "netflix", nextDate: "2099-01-31T00:00:00Z" };
+  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
+  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [
+    expense("before"),
+    { mutationId: "create", entity: "recurringPayment", action: "upsert", entityId: "netflix", value, baseVersion: 0 },
+  ] });
+  expect(rows.transactions[0].value).toMatchObject({ recurringPaymentId: "netflix" });
 });

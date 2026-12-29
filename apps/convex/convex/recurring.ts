@@ -78,8 +78,8 @@ export function belongsToOccurrence(booked: Date, due: Date, frequency: string, 
   return booked.getTime() >= start && booked.getTime() < end;
 }
 
-export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now: number) {
-  const payments = await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now: number, cachedPayments?: Doc<"recurringPayments">[]) {
+  const payments = cachedPayments ?? await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   for (const transaction of transactions) {
     if (transaction.deleted || !object(transaction.value) || transaction.value.recurringPaymentId === null || transaction.value.source === "subscription") continue;
