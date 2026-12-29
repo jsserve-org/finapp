@@ -21,14 +21,15 @@ export async function syncNow(): Promise<SyncResponse> {
   const apiUrl = await endpoint("api-url", defaultApiUrl);
   const token = await SecureStore.getItemAsync("session-token");
   if (!token) throw new Error("Not logged in");
+  const sentCursor = cursor();
   const response = await fetch(`${apiUrl}/v1/sync`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ protocolVersion: 2, cursor: cursor(), operations: pendingOperations() }),
+    body: JSON.stringify({ protocolVersion: 2, cursor: sentCursor, operations: pendingOperations() }),
   });
   if (!response.ok) throw new Error(`Sync failed (${response.status})`);
   const body = await response.json() as SyncResponse;
-  acceptMutations(body.acceptedMutationIds);
-  applySync(body);
+  if (body.acceptedMutationIds.length !== 0) acceptMutations(body.acceptedMutationIds);
+  if (body.changes.length !== 0 || body.cursor !== sentCursor || sentCursor === undefined) applySync(body);
   return body;
 }
