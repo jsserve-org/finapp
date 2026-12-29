@@ -1,6 +1,7 @@
 import type { Account, SyncResponse, Transaction } from "@ledgerly/contracts";
 import type { Holding } from "./finance";
 import * as SQLite from "expo-sqlite";
+import { canCheckBalance } from "./easyBalance";
 
 const database = SQLite.openDatabaseSync("ledgerly.db");
 
@@ -39,6 +40,33 @@ export function applySync(result: SyncResponse) {
 }
 
 export const cachedAccounts = () => readCache<Account>("account");
+
+/** Replace only the balance that was reviewed. A purchase or sync invalidates the review. */
+export function applyEasyBalance(reviewed: Account, amountMinor: number) {
+  if (!canCheckBalance(reviewed) || !Number.isSafeInteger(amountMinor) ||
+      !Number.isSafeInteger(amountMinor - reviewed.balance.amountMinor)) {
+    throw new Error("Invalid TWD balance");
+  }
+  if (amountMinor === reviewed.balance.amountMinor) return "unchanged";
+
+  const updated: Account = {
+    ...reviewed, balance: { ...reviewed.balance, amountMinor }, updatedAt: new Date().toISOString(),
+  };
+  const mutationId = `balance-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const operation = { mutationId, entity: "account", action: "upsert", entityId: reviewed.id, value: updated, baseVersion: 0 };
+  let saved = false;
+  database.withTransactionSync(() => {
+    const result = database.runSync(
+      "UPDATE cache SET value = ? WHERE kind = 'account' AND id = ? AND value = ?",
+      JSON.stringify(updated), reviewed.id, JSON.stringify(reviewed),
+    );
+    if (!result.changes) return;
+    database.runSync("INSERT INTO outbox(mutation_id, value) VALUES (?, ?)", mutationId, JSON.stringify(operation));
+    saved = true;
+  });
+  return saved ? "saved" : "stale";
+}
+
 export const cachedTransactions = () => readCache<Transaction>("transaction");
 export const cursor = () => database.getFirstSync<{ value: string }>("SELECT value FROM settings WHERE key = 'cursor'")?.value;
 export type RecurringPayment = {
