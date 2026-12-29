@@ -34,12 +34,15 @@ function fixture() {
   return { ctx, rows, reads, userId: "user" as Id<"users"> };
 }
 
-test("no active subscriptions means no transaction scan", async () => {
-  for (const state of ["empty", "paused", "deleted"]) {
+test("no active subscriptions assigned to an account means no transaction scan", async () => {
+  for (const state of ["empty", "paused", "deleted", "null account", "omitted account"]) {
     const { ctx, rows, reads, userId } = fixture();
+    const value = rows.recurringPayments[0].value as Record<string, unknown>;
     if (state === "empty") rows.recurringPayments.length = 0;
-    if (state === "paused") (rows.recurringPayments[0].value as Record<string, unknown>).isActive = false;
+    if (state === "paused") value.isActive = false;
     if (state === "deleted") rows.recurringPayments[0].deleted = true;
+    if (state === "null account") value.accountId = null;
+    if (state === "omitted account") delete value.accountId;
     await generateForUser(ctx, userId, Date.parse("2026-02-01T00:00:00Z"));
     expect(reads).toEqual({ transactions: 0, accounts: 0 });
     expect(rows.changes).toHaveLength(0);
