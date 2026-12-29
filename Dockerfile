@@ -6,7 +6,8 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/mobile/package.json apps/mobile/package.json
 COPY apps/convex/package.json apps/convex/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
-RUN bun install --frozen-lockfile
+# The API image also runs Convex deploys. Leave Expo dependencies on the client.
+RUN bun install --frozen-lockfile --filter @ledgerly/api --filter @ledgerly/convex --filter @ledgerly/contracts
 
 FROM oven/bun:1.4.2-alpine AS runtime
 WORKDIR /app
