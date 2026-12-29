@@ -26,10 +26,10 @@ export default function Activity() {
   const [nextDate, setNextDate] = useState(today);
   const [frequency, setFrequency] = useState<RecurringPayment["frequency"]>("monthly");
   const reload = useCallback(() => { setTransactions(cachedTransactions()); setRecurring(cachedRecurringPayments()); }, []);
+  useFocusEffect(reload);
   useFocusEffect(useCallback(() => {
-    reload();
     if (params.create === "1") { setShowingNew(true); router.setParams({ create: undefined }); }
-  }, [reload, params.create, router]));
+  }, [params.create, router]));
 
   const amountMinor = parseMoney(amount);
   const valid = !!name.trim() && amountMinor !== null && amountMinor > 0 && /^[A-Z]{3}$/.test(currency) && !Number.isNaN(Date.parse(nextDate));
