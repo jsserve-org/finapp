@@ -13,6 +13,7 @@ export const app = new Hono<{ Variables: Variables }>();
 app.use("*", async (c, next) => {
   const startedAt = performance.now();
   await next();
+  if (c.req.method === "GET" && c.req.path === "/health/live" && c.res.status === 200) return;
   console.log(JSON.stringify({
     event: "request",
     method: c.req.method,
