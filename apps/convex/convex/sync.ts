@@ -1,4 +1,5 @@
 import { mutation } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { addChange, requireSession } from "./lib";
 import { mergeTransactionValue } from "./transactionMerge";
@@ -20,15 +21,17 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
   await repairAccounts(ctx, session.userId);
   const acceptedMutationIds: string[] = [];
   const accountExists = new Map<string, boolean>();
+  // Mobile outboxes alternate balance updates and transactions for the same account.
+  let lastAccount: Pick<Doc<"accounts">, "_id" | "externalId" | "value" | "version"> | undefined;
   for (const operation of args.operations.slice(0, 100)) {
     const prior = await ctx.db.query("mutations").withIndex("by_user_mutation", (q) => q.eq("userId", session.userId).eq("mutationId", operation.mutationId)).unique();
     if (prior) { acceptedMutationIds.push(operation.mutationId); continue; }
     if (operation.action === "upsert" && (!operation.value || typeof operation.value !== "object" || Array.isArray(operation.value))) throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
-    // Only subsequent operations use this result. A failed write aborts the exchange.
-    if (operation.entity === "account") accountExists.set(operation.entityId, operation.action === "upsert");
     if (operation.entity === "account" && operation.action === "delete") {
       const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       if (account) await ctx.db.delete(account._id);
+      accountExists.set(operation.entityId, false);
+      if (lastAccount?.externalId === operation.entityId) lastAccount = undefined;
       const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", session.userId)).collect();
       for (const transaction of transactions.filter((item) => !item.deleted && item.value?.accountId === operation.entityId)) {
         await ctx.db.patch(transaction._id, { deleted: true, version: transaction.version + 1 });
@@ -57,11 +60,15 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
       continue;
     }
     if (operation.entity === "account" && operation.action === "upsert") {
-      const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
+      const account = lastAccount?.externalId === operation.entityId ? lastAccount :
+        await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       operation.value = { ...account?.value, ...operation.value };
       validateSyncValue(operation.entity, operation.entityId, operation.value);
-      if (account) await ctx.db.patch(account._id, { value: operation.value, version: account.version + 1 });
-      else await ctx.db.insert("accounts", { userId: session.userId, externalId: operation.entityId, value: operation.value, version: 1 });
+      const update = { value: operation.value, version: (account?.version ?? 0) + 1 };
+      const _id = account?._id ?? await ctx.db.insert("accounts", { userId: session.userId, externalId: operation.entityId, ...update });
+      if (account) await ctx.db.patch(_id, update);
+      lastAccount = { _id, externalId: operation.entityId, ...update };
+      accountExists.set(operation.entityId, true);
       await addChange(ctx, session.userId, "account", operation.entityId, "upsert", operation.value);
       await ctx.db.insert("mutations", { userId: session.userId, mutationId: operation.mutationId });
       acceptedMutationIds.push(operation.mutationId);

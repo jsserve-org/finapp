@@ -100,6 +100,36 @@ test("account existence tracks creation, deletion and recreation within a batch"
     { mutationId: "delete", entity: "account", action: "delete", entityId: "card", baseVersion: 0 },
     transaction("stale"), { ...account, mutationId: "recreate" }, transaction("second"),
   ]);
+  expect(tables.accounts.map(row => row.version)).toEqual([1]);
   expect(tables.transactions.map(({ externalId, deleted }) => [externalId, deleted])).toEqual([["first", true], ["second", false]]);
   expect(tables.changes.filter(row => row.action === "delete").map(row => row.entityId)).toEqual(["missing", "first", "card", "stale"]);
+});
+
+test("50 account and transaction pairs share one lookup and preserve every balance", async () => {
+  const { tables, sync, accountLookups } = fixture({ changes: [] });
+  const operations = Array.from({ length: 50 }, (_, i) => [
+    { mutationId: "balance-" + i, entity: "account", action: "upsert", entityId: "card", baseVersion: 0,
+      value: i === 0 ? { ...name, ...balance(10) } : balance((i + 1) * 10) },
+    transaction("item-" + i),
+  ]).flat();
+  await sync("0", operations);
+  expect(tables.accounts).toHaveLength(1);
+  expect(tables.accounts[0].version).toBe(50);
+  expect(tables.transactions).toHaveLength(50);
+  expect(tables.changes.filter(row => row.entity === "account").map(row => row.value))
+    .toEqual(Array.from({ length: 50 }, (_, i) => ({ ...name, ...balance((i + 1) * 10) })));
+  expect(accountLookups()).toBe(1);
+});
+
+test("interleaved account updates merge the right fields and ignore replayed operations", async () => {
+  const { tables, sync } = fixture({ changes: [] });
+  const card = { mutationId: "card", entity: "account", action: "upsert", entityId: "card", value: { ...name, ...balance(100) }, baseVersion: 0 };
+  const other = { ...card, mutationId: "other", entityId: "other", value: { ...card.value, id: "other", name: "Second" } };
+  await sync("0", [
+    card, other, { ...card, mutationId: "rename", value: { name: "First" } },
+    { ...card, action: "delete" }, { ...card, mutationId: "update", value: balance(200) },
+  ]);
+  expect(tables.accounts.map(row => [row.version, row.value])).toEqual([
+    [3, { ...name, ...balance(200), name: "First" }], [1, other.value],
+  ]);
 });
