@@ -86,7 +86,17 @@ export function createLocalAccount(input: { name: string; institution: string; k
 }
 // Match sync.exchange's 100-operation limit and keep dependent writes in insertion order.
 export const pendingOperations = () => database.getAllSync<{ value: string }>("SELECT value FROM outbox ORDER BY rowid LIMIT 100").map((row) => JSON.parse(row.value));
-export function acceptMutations(ids: string[]) { database.withTransactionSync(() => { for (const id of ids) database.runSync("DELETE FROM outbox WHERE mutation_id = ?", id); }); }
+export function acceptMutations(ids: string[]) {
+  if (!ids.length) return;
+  const batchSize = 100;
+  database.withTransactionSync(() => {
+    for (let i = 0; i < ids.length; i += batchSize) {
+      const batch = ids.slice(i, i + batchSize);
+      const placeholders = batch.map(() => "?").join(",");
+      database.runSync(`DELETE FROM outbox WHERE mutation_id IN (${placeholders})`, ...batch);
+    }
+  });
+}
 
 export const cachedHoldings = () => readCache<Holding>("stockHolding");
 export const readSetting = (key: string) => database.getFirstSync<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value;

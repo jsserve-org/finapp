@@ -97,3 +97,20 @@ it("reads only the oldest 100 operations for sync and keeps the rest for later",
     sqlite.exec("ROLLBACK TO batch; RELEASE batch");
   }
 });
+
+it("acknowledges only matching outbox IDs and rolls back across batches", () => {
+  sqlite.exec("SAVEPOINT acknowledgments");
+  try {
+    sqlite.exec("CREATE TEMP TABLE outbox (mutation_id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const ids = [...Array.from({ length: 100 }, (_, i) => "op-" + i), "final", "it's a ?"];
+    for (const id of [...ids, "keep"]) sqlite.query("INSERT INTO outbox VALUES (?, ?)").run(id, id);
+    sqlite.exec("CREATE TEMP TRIGGER fail_ack BEFORE DELETE ON outbox WHEN OLD.mutation_id = 'final' BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+    expect(() => db.acceptMutations(ids)).toThrow("test failure");
+    expect(sqlite.query("SELECT COUNT(*) AS n FROM outbox").get().n).toBe(ids.length + 1);
+    sqlite.exec("DROP TRIGGER fail_ack");
+    db.acceptMutations([...ids, "missing", ids[0]]);
+    expect(sqlite.query("SELECT mutation_id FROM outbox").all()).toEqual([{ mutation_id: "keep" }]);
+  } finally {
+    sqlite.exec("ROLLBACK TO acknowledgments; RELEASE acknowledgments");
+  }
+});
