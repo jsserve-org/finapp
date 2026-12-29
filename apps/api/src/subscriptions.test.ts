@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { MutationCtx } from "../../convex/convex/_generated/server";
 import type { Id } from "../../convex/convex/_generated/dataModel";
 import { belongsToOccurrence, generateForUser, linkPayment, nextOccurrence } from "../../convex/convex/recurring";
@@ -246,4 +246,35 @@ test("stale full automation payloads cannot undo explicit unlinks or remove esti
   await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [{ mutationId: "stale", entity: "transaction", entityId: "real", action: "upsert", value: { ...value, recurringPaymentId: "netflix" }, baseVersion: 0 }] });
   expect(rows.transactions[0].value).toMatchObject({ recurringPaymentId: null });
   expect(rows.transactions[1].deleted).toBe(false);
+});
+
+function expense(id: string) {
+  const date = "2026-01-31T00:00:00Z";
+  const value = { id, accountId: "cash", description: "Netflix", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: date, updatedAt: date, pending: false };
+  return { mutationId: id, entity: "transaction", action: "upsert", entityId: id, value, baseVersion: 0 };
+}
+
+test("a full expense batch loads subscriptions once for linking", async () => {
+  const { ctx, rows } = fixture();
+  rows.recurringPayments.length = 0;
+  const query = spyOn(ctx.db, "query");
+  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
+  const operations = Array.from({ length: 100 }, (_, i) => expense("purchase-" + i));
+  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations });
+  expect(rows.transactions).toHaveLength(100);
+  // One read for linking, plus the independent generation pass.
+  expect(query.mock.calls.filter(([table]) => table === "recurringPayments")).toHaveLength(2);
+});
+
+test("later expenses see subscriptions created in the same exchange", async () => {
+  const { ctx, rows } = fixture();
+  const value = { ...rows.recurringPayments.pop()!.value as Record<string, unknown>, id: "netflix", nextDate: "2099-01-31T00:00:00Z" };
+  const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<unknown> })._handler;
+  await handler(ctx, { tokenHash: "fixture", cursor: "0", now: Date.now(), operations: [
+    expense("before"),
+    { mutationId: "create", entity: "recurringPayment", action: "upsert", entityId: "netflix", value, baseVersion: 0 },
+    expense("after"),
+  ] });
+  // Inspect the initial change, before generation can repair missing links.
+  expect(rows.changes.find(change => change.entityId === "after")?.value).toMatchObject({ recurringPaymentId: "netflix" });
 });

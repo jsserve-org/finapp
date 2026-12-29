@@ -2,7 +2,7 @@ import { mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { addChange, requireSession } from "./lib";
 import { mergeTransactionValue } from "./transactionMerge";
-import { generateForUser, linkPayment, recurringDate } from "./recurring";
+import { generateForUser, linkPayment, recurringDate, type PaymentCache } from "./recurring";
 import { validateSyncValue } from "./syncValue";
 import { repairAccounts, repairChanges } from "./repair";
 
@@ -17,6 +17,8 @@ const operationValidator = v.object({
 
 export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.string(), operations: v.array(operationValidator), now: v.number() }, handler: async (ctx, args) => {
   const session = await requireSession(ctx, args.tokenHash, args.now);
+  // Share only the schedules. Each operation must see current transaction placeholders.
+  let paymentCache: PaymentCache = {};
   await repairAccounts(ctx, session.userId);
   const acceptedMutationIds: string[] = [];
   for (const operation of args.operations.slice(0, 100)) {
@@ -24,6 +26,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
     if (prior) { acceptedMutationIds.push(operation.mutationId); continue; }
     if (operation.action === "upsert" && (!operation.value || typeof operation.value !== "object" || Array.isArray(operation.value))) throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
     if (operation.entity === "account" && operation.action === "delete") {
+      paymentCache = {};
       const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       if (account) await ctx.db.delete(account._id);
       const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", session.userId)).collect();
@@ -65,6 +68,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
       continue;
     }
     if (operation.entity === "recurringPayment") {
+      paymentCache = {};
       const payment = await ctx.db.query("recurringPayments").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       if (operation.action === "delete") {
         if (payment) await ctx.db.patch(payment._id, { deleted: true, version: payment.version + 1 });
@@ -147,7 +151,7 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
     if (operation.action === "upsert" && operation.value?.id === operation.entityId) {
       if (session.actor === "automation" && transaction?.value?.recurringPaymentId === null) operation.value = { ...operation.value, recurringPaymentId: null };
       validateSyncValue(operation.entity, operation.entityId, { ...transaction?.value, ...operation.value });
-      operation.value = await linkPayment(ctx, session.userId, { ...transaction?.value, ...operation.value });
+      operation.value = await linkPayment(ctx, session.userId, { ...transaction?.value, ...operation.value }, paymentCache);
     }
     if (!transaction && operation.entity === "transaction" && operation.action === "upsert" && operation.value?.id === operation.entityId && operation.value?.accountId && operation.value?.amount) {
       const value = {
