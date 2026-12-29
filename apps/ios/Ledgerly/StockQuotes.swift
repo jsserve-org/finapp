@@ -91,9 +91,13 @@ enum StockQuoteService {
     private static var fetchedAt: Date?
 
     static func refresh(context: ModelContext) async {
-        guard holdings(context).contains(where: { $0.isOpen && $0.currency == "TWD" }) else { return }
-        if fetchedAt.map({ Date().timeIntervalSince($0) > fetchInterval }) ?? true { await fetch() }
-        if apply(quotes, to: holdings(context)) { try? context.save() }
+        var currentHoldings = holdings(context)
+        guard currentHoldings.contains(where: { $0.isOpen && $0.currency == "TWD" }) else { return }
+        if fetchedAt.map({ Date().timeIntervalSince($0) > fetchInterval }) ?? true {
+            await fetch()
+            currentHoldings = holdings(context) // Holdings may have changed during the download.
+        }
+        if apply(quotes, to: currentHoldings) { try? context.save() }
     }
 
     /// Reuses whole-market feeds; no stock name or screenshot is sent to the exchanges.
