@@ -80,3 +80,20 @@ it("rolls back the balance and transaction if queueing fails", () => {
   expect(db.cachedTransactions().some(item => item.accountId === account.id)).toBe(false);
   expect(db.pendingOperations()).toHaveLength(before);
 });
+
+it("reads only the oldest 100 operations for sync and keeps the rest for later", () => {
+  sqlite.exec("SAVEPOINT batch");
+  try {
+    sqlite.exec("CREATE TEMP TABLE outbox (mutation_id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const ids = Array.from({ length: 105 }, (_, i) => `mutation-${105 - i}`);
+    for (const mutationId of ids) sqlite.query("INSERT INTO outbox VALUES (?, ?)").run(mutationId, JSON.stringify({ mutationId }));
+    const pending = () => db.pendingOperations().map(item => item.mutationId);
+    const first = pending();
+    expect(first).toEqual(ids.slice(0, 100));
+    expect(pending()).toEqual(first);
+    db.acceptMutations(first);
+    expect(pending()).toEqual(ids.slice(100));
+  } finally {
+    sqlite.exec("ROLLBACK TO batch; RELEASE batch");
+  }
+});
