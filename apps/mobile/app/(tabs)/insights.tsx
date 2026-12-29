@@ -24,18 +24,24 @@ export default function Insights() {
   const syncInFlight = useRef(false);
   const [error, setError] = useState<string>();
   const reload = useCallback(() => { setAccounts(cachedAccounts()); setTransactions(cachedTransactions()); setHoldings(cachedHoldings()); }, []);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (source: "focus" | "manual") => {
     if (syncInFlight.current) return;
     syncInFlight.current = true;
     setRefreshing(true); setError(undefined);
-    try { if (token) await syncNow(); } catch (error) { setError(error instanceof Error ? error.message : "Sync failed"); }
-    finally { syncInFlight.current = false; reload(); setRefreshing(false); }
+    let needsReload = true;
+    try {
+      if (token) {
+        const result = await syncNow();
+        needsReload = source === "manual" || result.changes.length > 0;
+      }
+    } catch (error) { setError(error instanceof Error ? error.message : "Sync failed"); }
+    finally { syncInFlight.current = false; if (needsReload) reload(); setRefreshing(false); }
   }, [token, reload]);
-  useFocusEffect(useCallback(() => { reload(); if (token) void refresh(); }, [reload, token, refresh]));
+  useFocusEffect(useCallback(() => { reload(); if (token) void refresh("focus"); }, [reload, token, refresh]));
   const summary = insights(accounts, transactions, holdings, month);
 
   return <Screen title="Insights" actions={<Appbar.Action icon={hidden ? "eye-off-outline" : "eye-outline"} accessibilityLabel={hidden ? "Show financial amounts" : "Hide financial amounts"} onPress={toggle} />}
-    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[theme.colors.primary]} tintColor={theme.colors.primary} />}>
+    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh("manual")} colors={[theme.colors.primary]} tintColor={theme.colors.primary} />}>
     {error && <Text style={{ color: theme.colors.error }}>{error}</Text>}
     <View style={styles.group}>
       <Text variant="titleMedium" style={styles.heading}>Summary</Text>
