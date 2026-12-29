@@ -1,4 +1,5 @@
 import type { Account } from "@ledgerly/contracts";
+import { EasyBalanceAction } from "../../src/EasyBalanceAction";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -60,6 +61,7 @@ export default function Accounts() {
         left={(props) => <RowIcon style={props.style} icon="bank-outline" />}
         right={() => <Text variant="titleSmall" style={[styles.amount, account.balance.amountMinor < 0 && { color: colors.expense }]}>{money(account.balance.amountMinor, account.balance.currency)}</Text>} />)}
     </Card>}
+    <EasyBalanceAction accounts={accounts} onRefresh={() => setAccounts(cachedAccounts())} />
     {!accounts.length && <Card mode="outlined">
       <Card.Title title="No accounts yet" subtitle="Create one on this phone. Sync is optional." subtitleNumberOfLines={2} left={(props) => <Avatar.Icon {...props} icon="wallet-outline" />} />
     </Card>}
