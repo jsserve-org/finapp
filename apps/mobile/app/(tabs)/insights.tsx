@@ -1,4 +1,4 @@
-import type { Account, Transaction } from "@ledgerly/contracts";
+import type { Account, SyncChange, Transaction } from "@ledgerly/contracts";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
@@ -8,6 +8,9 @@ import { cachedAccounts, cachedHoldings, cachedTransactions } from "../../src/db
 import { insights, monthKey, monthLabel, type Holding } from "../../src/finance";
 import { useSession } from "../../src/session";
 import { RowIcon, Screen, useAmounts, useMoneyColors } from "../../src/ui";
+
+// A sync from a previous screen instance can write to the cache after this one mounts.
+let completedSyncs = 0;
 
 export default function Insights() {
   const theme = useTheme();
@@ -23,19 +26,26 @@ export default function Insights() {
   const [refreshing, setRefreshing] = useState(false);
   const syncInFlight = useRef(false);
   const [error, setError] = useState<string>();
-  const reload = useCallback(() => { setAccounts(cachedAccounts()); setTransactions(cachedTransactions()); setHoldings(cachedHoldings()); }, []);
+  const reload = useCallback((changes?: SyncChange[]) => {
+    const kinds = changes && new Set(changes.map(change => change.entity));
+    if (!kinds || kinds.has("account")) setAccounts(cachedAccounts());
+    if (!kinds || kinds.has("transaction")) setTransactions(cachedTransactions());
+    if (!kinds || kinds.has("stockHolding")) setHoldings(cachedHoldings());
+  }, []);
   const refresh = useCallback(async (source: "focus" | "manual") => {
     if (syncInFlight.current) return;
     syncInFlight.current = true;
     setRefreshing(true); setError(undefined);
-    let needsReload = true;
+    let changes: SyncChange[] | undefined;
     try {
       if (token) {
+        const before = completedSyncs;
         const result = await syncNow();
-        needsReload = source === "manual" || result.changes.length > 0;
+        if (source === "focus" && completedSyncs === before) changes = result.changes;
+        completedSyncs++;
       }
     } catch (error) { setError(error instanceof Error ? error.message : "Sync failed"); }
-    finally { syncInFlight.current = false; if (needsReload) reload(); setRefreshing(false); }
+    finally { syncInFlight.current = false; reload(changes); setRefreshing(false); }
   }, [token, reload]);
   useFocusEffect(useCallback(() => { reload(); if (token) void refresh("focus"); }, [reload, token, refresh]));
   const summary = insights(accounts, transactions, holdings, month);
