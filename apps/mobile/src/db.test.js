@@ -6,6 +6,7 @@ mock.module("expo-sqlite", () => ({ openDatabaseSync: () => ({
   execSync: (sql) => sqlite.exec(sql),
   runSync: (sql, ...params) => sqlite.query(sql).run(...params),
   getAllSync: (sql, ...params) => sqlite.query(sql).all(...params),
+  getFirstSync: (sql, ...params) => sqlite.query(sql).get(...params),
   withTransactionSync: (callback) => sqlite.transaction(callback)(),
 }) }));
 const db = await import("./db");
@@ -51,6 +52,22 @@ it("records a transaction and its account balance in one local transaction", () 
   expect(db.cachedTransactions().some(item => item.id === transaction.id)).toBe(true);
   const queued = db.pendingOperations().filter(item => item.mutationId.includes(transaction.id));
   expect(queued.map(item => item.entity)).toEqual(["account", "transaction"]);
+});
+
+it("only reads the requested account and rejects missing or mismatched IDs", () => {
+  db.initializeDatabase();
+  sqlite.exec("SAVEPOINT lookup");
+  try {
+    const account = db.createLocalAccount({ name: "Cash", institution: "Manual", kind: "cash", amountMinor: 10000, currency: "TWD" });
+    sqlite.query("INSERT INTO cache VALUES ('account', 'wrong', ?)").run(JSON.stringify(account));
+    sqlite.exec("INSERT INTO cache VALUES ('account', 'unrelated', 'invalid JSON')");
+    const record = accountId => db.createLocalTransaction({ accountId, description: "Lunch", amountMinor: -1250 });
+    expect(() => record("missing")).toThrow("Choose an existing account");
+    expect(() => record("wrong")).toThrow("Choose an existing account");
+    expect(record(account.id).accountId).toBe(account.id);
+  } finally {
+    sqlite.exec("ROLLBACK TO lookup; RELEASE lookup");
+  }
 });
 
 it("rolls back the balance and transaction if queueing fails", () => {
