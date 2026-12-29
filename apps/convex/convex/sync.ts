@@ -19,10 +19,13 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
   const session = await requireSession(ctx, args.tokenHash, args.now);
   await repairAccounts(ctx, session.userId);
   const acceptedMutationIds: string[] = [];
+  const accountExists = new Map<string, boolean>();
   for (const operation of args.operations.slice(0, 100)) {
     const prior = await ctx.db.query("mutations").withIndex("by_user_mutation", (q) => q.eq("userId", session.userId).eq("mutationId", operation.mutationId)).unique();
     if (prior) { acceptedMutationIds.push(operation.mutationId); continue; }
     if (operation.action === "upsert" && (!operation.value || typeof operation.value !== "object" || Array.isArray(operation.value))) throw new Error(`INVALID_SYNC_VALUE: ${operation.entity} ${operation.entityId}`);
+    // Only subsequent operations use this result. A failed write aborts the exchange.
+    if (operation.entity === "account") accountExists.set(operation.entityId, operation.action === "upsert");
     if (operation.entity === "account" && operation.action === "delete") {
       const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
       if (account) await ctx.db.delete(account._id);
@@ -135,9 +138,12 @@ export const exchange = mutation({ args: { tokenHash: v.string(), cursor: v.stri
     const transaction = await ctx.db.query("transactions").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", operation.entityId)).unique();
     if (operation.action === "upsert") {
       const accountId = operation.value?.accountId ?? transaction?.value?.accountId;
-      const account = typeof accountId === "string" ? await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", accountId)).unique() : null;
+      if (typeof accountId === "string" && !accountExists.has(accountId)) {
+        const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", session.userId).eq("externalId", accountId)).unique();
+        accountExists.set(accountId, account !== null);
+      }
       // A stale importer must not restore a deleted transaction or a deleted account's history.
-      if (transaction?.deleted || !account) {
+      if (transaction?.deleted || !accountExists.get(accountId)) {
         await addChange(ctx, session.userId, "transaction", operation.entityId, "delete", null);
         await ctx.db.insert("mutations", { userId: session.userId, mutationId: operation.mutationId });
         acceptedMutationIds.push(operation.mutationId);
