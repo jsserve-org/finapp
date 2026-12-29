@@ -14,6 +14,7 @@ export function insights(accounts: Account[], transactions: Transaction[], holdi
   const totals = new Map(currencyTotals(accounts).map(([currency, balance]) => [currency, { currency, balance, income: 0, spending: 0 }]));
   const categories = new Map<string, { category: string; currency: string; amount: number }>();
   const portfolio = new Map<string, number>();
+  const months = new Set([monthKey(new Date())]);
   for (const holding of holdings) {
     const value = Math.round(holding.quantity * holding.currentPriceMinor);
     portfolio.set(holding.currency, (portfolio.get(holding.currency) ?? 0) + value);
@@ -28,7 +29,10 @@ export function insights(accounts: Account[], transactions: Transaction[], holdi
     else total.spending -= amountMinor;
     totals.set(currency, total);
     const date = new Date(transaction.bookedAt);
-    if (amountMinor < 0 && Number.isFinite(date.getTime()) && monthKey(date) === month) {
+    if (!Number.isFinite(date.getTime())) continue;
+    const bookedMonth = monthKey(date);
+    months.add(bookedMonth);
+    if (amountMinor < 0 && bookedMonth === month) {
       const category = transaction.category ?? "Uncategorized";
       const key = JSON.stringify([currency, category]);
       const item = categories.get(key) ?? { category, currency, amount: 0 };
@@ -36,8 +40,7 @@ export function insights(accounts: Account[], transactions: Transaction[], holdi
       categories.set(key, item);
     }
   }
-  const months = [...new Set([monthKey(new Date()), ...transactions.filter(t => Number.isFinite(Date.parse(t.bookedAt))).map(t => monthKey(new Date(t.bookedAt)))])].sort().reverse();
-  return { totals: [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency)), categories: [...categories.values()].sort((a, b) => b.amount - a.amount).slice(0, 8), portfolio: [...portfolio].sort(([a], [b]) => a.localeCompare(b)), months };
+  return { totals: [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency)), categories: [...categories.values()].sort((a, b) => b.amount - a.amount).slice(0, 8), portfolio: [...portfolio].sort(([a], [b]) => a.localeCompare(b)), months: [...months].sort().reverse() };
 }
 
 /** Decimal money input, without floating point rounding or silently accepting invalid text. */
