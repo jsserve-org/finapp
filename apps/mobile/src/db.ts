@@ -84,7 +84,9 @@ export function createLocalAccount(input: { name: string; institution: string; k
   database.runSync("INSERT OR REPLACE INTO outbox(mutation_id, value) VALUES (?, ?)", operation.mutationId, JSON.stringify(operation));
   return account;
 }
-export const pendingOperations = () => database.getAllSync<{ value: string }>("SELECT value FROM outbox").map((row) => JSON.parse(row.value));
+// Match sync.exchange's 100-operation limit and keep dependent writes in insertion order.
+export const pendingOperations = () => database.getAllSync<{ value: string }>("SELECT value FROM outbox ORDER BY rowid LIMIT 100").map((row) => JSON.parse(row.value));
+export const pendingCount = () => database.getFirstSync<{ count: number }>("SELECT COUNT(*) AS count FROM outbox")?.count ?? 0;
 export function acceptMutations(ids: string[]) { database.withTransactionSync(() => { for (const id of ids) database.runSync("DELETE FROM outbox WHERE mutation_id = ?", id); }); }
 
 export const cachedHoldings = () => readCache<Holding>("stockHolding");
@@ -103,8 +105,9 @@ export function claimLocalData(username: string) {
 
 export function createLocalTransaction(input: { accountId: string; description: string; amountMinor: number }) {
   if (!input.description.trim() || !Number.isSafeInteger(input.amountMinor) || input.amountMinor === 0) throw new Error("Enter a description and valid amount");
-  const account = cachedAccounts().find(item => item.id === input.accountId);
-  if (!account) throw new Error("Choose an existing account");
+  const row = database.getFirstSync<{ value: string }>("SELECT value FROM cache WHERE kind = 'account' AND id = ?", input.accountId);
+  const account: Account | null = row ? JSON.parse(row.value) : null;
+  if (!account || account.id !== input.accountId) throw new Error("Choose an existing account");
   const balance = account.balance.amountMinor + input.amountMinor;
   if (!Number.isSafeInteger(balance)) throw new Error("Account balance is too large");
   const now = new Date().toISOString();
@@ -114,10 +117,11 @@ export function createLocalTransaction(input: { accountId: string; description: 
   database.withTransactionSync(() => {
     database.runSync("INSERT OR REPLACE INTO cache(kind, id, value) VALUES ('account', ?, ?)", account.id, JSON.stringify(updatedAccount));
     database.runSync("INSERT INTO cache(kind, id, value) VALUES ('transaction', ?, ?)", id, JSON.stringify(transaction));
-    for (const operation of [
-      { mutationId: `account-${id}`, entity: "account", action: "upsert", entityId: account.id, value: updatedAccount, baseVersion: 0 },
-      { mutationId: `transaction-${id}`, entity: "transaction", action: "upsert", entityId: id, value: transaction, baseVersion: 0 },
-    ]) database.runSync("INSERT INTO outbox(mutation_id, value) VALUES (?, ?)", operation.mutationId, JSON.stringify(operation));
+    const accountOp = { mutationId: `account-${id}`, entity: "account", action: "upsert", entityId: account.id, value: updatedAccount, baseVersion: 0 };
+    const transactionOp = { mutationId: `transaction-${id}`, entity: "transaction", action: "upsert", entityId: id, value: transaction, baseVersion: 0 };
+    database.runSync("INSERT INTO outbox(mutation_id, value) VALUES (?, ?), (?, ?)",
+      accountOp.mutationId, JSON.stringify(accountOp),
+      transactionOp.mutationId, JSON.stringify(transactionOp));
   });
   return transaction;
 }

@@ -17,8 +17,8 @@ export default function Accounts() {
   const [showingNew, setShowingNew] = useState(false);
   const [name, setName] = useState("");
   const [balance, setBalance] = useState("");
+  useFocusEffect(useCallback(() => { setAccounts(cachedAccounts()); }, []));
   useFocusEffect(useCallback(() => {
-    setAccounts(cachedAccounts());
     if (params.create === "1") { setShowingNew(true); router.setParams({ create: undefined }); }
   }, [params.create, router]));
   const totals = useMemo(() => currencyTotals(accounts), [accounts]);

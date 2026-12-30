@@ -1,4 +1,4 @@
-import type { Account, Transaction } from "@ledgerly/contracts";
+import type { Account, SyncChange, Transaction } from "@ledgerly/contracts";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
@@ -8,6 +8,9 @@ import { cachedAccounts, cachedHoldings, cachedTransactions } from "../../src/db
 import { insights, monthKey, monthLabel, type Holding } from "../../src/finance";
 import { useSession } from "../../src/session";
 import { RowIcon, Screen, useAmounts, useMoneyColors } from "../../src/ui";
+
+// A sync from a previous screen instance can write to the cache after this one mounts.
+let completedSyncs = 0;
 
 export default function Insights() {
   const theme = useTheme();
@@ -23,19 +26,32 @@ export default function Insights() {
   const [refreshing, setRefreshing] = useState(false);
   const syncInFlight = useRef(false);
   const [error, setError] = useState<string>();
-  const reload = useCallback(() => { setAccounts(cachedAccounts()); setTransactions(cachedTransactions()); setHoldings(cachedHoldings()); }, []);
-  const refresh = useCallback(async () => {
+  const reload = useCallback((changes?: SyncChange[]) => {
+    const kinds = changes && new Set(changes.map(change => change.entity));
+    if (!kinds || kinds.has("account")) setAccounts(cachedAccounts());
+    if (!kinds || kinds.has("transaction")) setTransactions(cachedTransactions());
+    if (!kinds || kinds.has("stockHolding")) setHoldings(cachedHoldings());
+  }, []);
+  const refresh = useCallback(async (source: "focus" | "manual") => {
     if (syncInFlight.current) return;
     syncInFlight.current = true;
     setRefreshing(true); setError(undefined);
-    try { if (token) await syncNow(); } catch (error) { setError(error instanceof Error ? error.message : "Sync failed"); }
-    finally { syncInFlight.current = false; reload(); setRefreshing(false); }
+    let changes: SyncChange[] | undefined;
+    try {
+      if (token) {
+        const before = completedSyncs;
+        const result = await syncNow();
+        if (source === "focus" && completedSyncs === before) changes = result.changes;
+        completedSyncs++;
+      }
+    } catch (error) { setError(error instanceof Error ? error.message : "Sync failed"); }
+    finally { syncInFlight.current = false; reload(changes); setRefreshing(false); }
   }, [token, reload]);
-  useFocusEffect(useCallback(() => { reload(); if (token) void refresh(); }, [reload, token, refresh]));
+  useFocusEffect(useCallback(() => { reload(); if (token) void refresh("focus"); }, [reload, token, refresh]));
   const summary = insights(accounts, transactions, holdings, month);
 
   return <Screen title="Insights" actions={<Appbar.Action icon={hidden ? "eye-off-outline" : "eye-outline"} accessibilityLabel={hidden ? "Show financial amounts" : "Hide financial amounts"} onPress={toggle} />}
-    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[theme.colors.primary]} tintColor={theme.colors.primary} />}>
+    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh("manual")} colors={[theme.colors.primary]} tintColor={theme.colors.primary} />}>
     {error && <Text style={{ color: theme.colors.error }}>{error}</Text>}
     <View style={styles.group}>
       <Text variant="titleMedium" style={styles.heading}>Summary</Text>

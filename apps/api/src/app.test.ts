@@ -57,10 +57,25 @@ describe("sync validation", () => {
 });
 
 describe("health", () => {
-  it("reports liveness without database access", async () => {
+  it("reports liveness without database access or an access log", async () => {
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const query = spyOn(convex, "query").mockResolvedValue(null);
     const response = await app.request("/health/live");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: "ok" });
+    expect(query).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("still logs readiness and unexpected liveness requests", async () => {
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    spyOn(convex, "query").mockResolvedValue(null);
+    expect((await app.request("/health/ready")).status).toBe(200);
+    expect((await app.request("/health/live", { method: "POST" })).status).toBe(404);
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toMatchObject([
+      { method: "GET", path: "/health/ready", status: 200 },
+      { method: "POST", path: "/health/live", status: 404 },
+    ]);
   });
 
   it("protects sync routes", async () => {

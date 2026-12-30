@@ -54,6 +54,22 @@ it("records a transaction and its account balance in one local transaction", () 
   expect(queued.map(item => item.entity)).toEqual(["account", "transaction"]);
 });
 
+it("only reads the requested account and rejects missing or mismatched IDs", () => {
+  db.initializeDatabase();
+  sqlite.exec("SAVEPOINT lookup");
+  try {
+    const account = db.createLocalAccount({ name: "Cash", institution: "Manual", kind: "cash", amountMinor: 10000, currency: "TWD" });
+    sqlite.query("INSERT INTO cache VALUES ('account', 'wrong', ?)").run(JSON.stringify(account));
+    sqlite.exec("INSERT INTO cache VALUES ('account', 'unrelated', 'invalid JSON')");
+    const record = accountId => db.createLocalTransaction({ accountId, description: "Lunch", amountMinor: -1250 });
+    expect(() => record("missing")).toThrow("Choose an existing account");
+    expect(() => record("wrong")).toThrow("Choose an existing account");
+    expect(record(account.id).accountId).toBe(account.id);
+  } finally {
+    sqlite.exec("ROLLBACK TO lookup; RELEASE lookup");
+  }
+});
+
 it("rolls back the balance and transaction if queueing fails", () => {
   const account = db.createLocalAccount({ name: "Atomic", institution: "Manual", kind: "cash", amountMinor: 10000, currency: "TWD" });
   const before = db.pendingOperations().length;
@@ -77,4 +93,23 @@ it("keeps data for the same user but clears it for someone else", () => {
   expect(db.pendingOperations()).toEqual([]);
   expect(db.cursor()).toBeUndefined();
   expect(db.readSetting("hide-amounts")).toBe("true");
+});
+
+it("reads only the oldest 100 operations for sync and keeps the rest for later", () => {
+  sqlite.exec("SAVEPOINT batch");
+  try {
+    sqlite.exec("CREATE TEMP TABLE outbox (mutation_id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const ids = Array.from({ length: 105 }, (_, i) => `mutation-${105 - i}`);
+    for (const mutationId of ids) sqlite.query("INSERT INTO outbox VALUES (?, ?)").run(mutationId, JSON.stringify({ mutationId }));
+    const pending = () => db.pendingOperations().map(item => item.mutationId);
+    const first = pending();
+    expect(first).toEqual(ids.slice(0, 100));
+    expect(db.pendingCount()).toBe(105);
+    expect(pending()).toEqual(first);
+    db.acceptMutations(first);
+    expect(pending()).toEqual(ids.slice(100));
+    expect(db.pendingCount()).toBe(5);
+  } finally {
+    sqlite.exec("ROLLBACK TO batch; RELEASE batch");
+  }
 });

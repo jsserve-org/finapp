@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { currencyTotals, insights, parseMoney } from "./finance";
+import { currencyTotals, insights, monthKey, parseMoney } from "./finance";
 
 const accounts = [
   { id: "twd", name: "Cash", institution: "Manual", kind: "cash", balance: { amountMinor: 10000, currency: "TWD" }, updatedAt: "2026-11-01T00:00:00Z" },
@@ -20,6 +20,15 @@ test("Category totals respect the chosen month and currency", () => {
   const result = insights([], [transaction("current", -100, "TWD", 11), transaction("previous", -200, "TWD", 10), transaction("dollars", -300, "USD", 11)], [], "2026-11");
   expect(result.categories).toEqual([{ category: "Food", currency: "USD", amount: 300 }, { category: "Food", currency: "TWD", amount: 100 }]);
   expect(result.months).toContain("2026-10");
+});
+
+test("Insights includes income-only months and counts undated spending only in totals", () => {
+  const income = { ...transaction("income", 500, "TWD", 1), bookedAt: new Date(2020, 0, 1, 0, 15).toISOString() };
+  const undated = { ...transaction("undated", -200, "TWD", 1), bookedAt: "invalid" };
+  const result = insights([], [income, undated], [], "2020-01");
+  expect(result.months).toEqual([monthKey(new Date()), "2020-01"]);
+  expect(result.categories).toEqual([]);
+  expect(result.totals).toEqual([{ currency: "TWD", balance: 0, income: 500, spending: 200 }]);
 });
 
 test("Money inputs preserve cents and reject invalid or unsafe balances", () => {
