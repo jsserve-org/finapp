@@ -134,6 +134,7 @@ struct SettingsView: View {
 }
 
 private struct ServerSettingsView: View {
+    @Environment(SessionController.self) private var session
     @State private var apiURL = AppConfig.baseURL.absoluteString
     @State private var convexURL = AppConfig.convexURL.absoluteString
     @State private var isTesting = false
@@ -153,7 +154,7 @@ private struct ServerSettingsView: View {
             } header: {
                 Text("Endpoints")
             } footer: {
-                Text("The app syncs through the API. The Convex address identifies your self-hosted deployment during login.")
+                Text("The app syncs through the API. The Convex address identifies your self-hosted deployment during login. Changing the API endpoint logs you out.")
             }
 
             Section {
@@ -190,6 +191,8 @@ private struct ServerSettingsView: View {
 
         isTesting = true
         message = nil
+        // The session belongs to the current server, so end it there instead of sending its token to another one.
+        if api != AppConfig.baseURL { session.logout() }
         UserDefaults.standard.set(api.absoluteString, forKey: "ledgerly.apiURL")
         UserDefaults.standard.set(convex.absoluteString, forKey: "ledgerly.convexURL")
         apiURL = api.absoluteString

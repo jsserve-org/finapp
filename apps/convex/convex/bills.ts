@@ -4,18 +4,18 @@ import { addChange, requireSession } from "./lib";
 import { validateSyncValue } from "./syncValue";
 
 export const listAccounts = query({
-  args: { tokenHash: v.string(), now: v.number() },
+  args: { tokenHash: v.string(), serviceSecret: v.string(), now: v.number() },
   handler: async (ctx, args) => {
-    const session = await requireSession(ctx, args.tokenHash, args.now);
+    const session = await requireSession(ctx, args);
     const accounts = await ctx.db.query("accounts").withIndex("by_user", (q) => q.eq("userId", session.userId)).collect();
     return accounts.map((account) => account.value);
   },
 });
 
 export const create = mutation({
-  args: { tokenHash: v.string(), now: v.number(), bill: v.any() },
+  args: { tokenHash: v.string(), serviceSecret: v.string(), now: v.number(), bill: v.any() },
   handler: async (ctx, args) => {
-    const session = await requireSession(ctx, args.tokenHash, args.now);
+    const session = await requireSession(ctx, args);
     const bill = args.bill;
     const existingMutation = await ctx.db.query("mutations").withIndex("by_user_mutation", (q) => q.eq("userId", session.userId).eq("mutationId", bill.id)).unique();
     if (existingMutation) return { id: bill.id, created: false };

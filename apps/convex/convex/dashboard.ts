@@ -18,9 +18,9 @@ export function activeSubscriptions(payments: RecurringPayment[], now: number) {
 }
 
 export const snapshot = query({
-  args: { tokenHash: v.string(), now: v.number() },
+  args: { tokenHash: v.string(), serviceSecret: v.string(), now: v.number() },
   handler: async (ctx, args) => {
-    const session = await requireSession(ctx, args.tokenHash, args.now);
+    const session = await requireSession(ctx, args);
     const [accounts, transactions, holdings, payments] = await Promise.all([
       ctx.db.query("accounts").withIndex("by_user", (q) => q.eq("userId", session.userId)).collect(),
       ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", session.userId)).collect(),

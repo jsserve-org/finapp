@@ -4,11 +4,11 @@ import { config } from "./config";
 export const convex = new ConvexHttpClient(config.CONVEX_URL);
 
 export async function convexQuery<T>(name: string, args: Record<string, unknown>): Promise<T> {
-  return convex.query(name as never, args as never) as Promise<T>;
+  return convex.query(name as never, { ...args, serviceSecret: config.API_SERVICE_SECRET } as never) as Promise<T>;
 }
 
 export async function convexMutation<T>(name: string, args: Record<string, unknown>): Promise<T> {
-  return convex.mutation(name as never, args as never) as Promise<T>;
+  return convex.mutation(name as never, { ...args, serviceSecret: config.API_SERVICE_SECRET } as never) as Promise<T>;
 }
 
 export async function sha256(value: string): Promise<string> {

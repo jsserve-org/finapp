@@ -86,11 +86,22 @@ export function createLocalAccount(input: { name: string; institution: string; k
 }
 // Match sync.exchange's 100-operation limit and keep dependent writes in insertion order.
 export const pendingOperations = () => database.getAllSync<{ value: string }>("SELECT value FROM outbox ORDER BY rowid LIMIT 100").map((row) => JSON.parse(row.value));
+export const pendingCount = () => database.getFirstSync<{ count: number }>("SELECT COUNT(*) AS count FROM outbox")?.count ?? 0;
 export function acceptMutations(ids: string[]) { database.withTransactionSync(() => { for (const id of ids) database.runSync("DELETE FROM outbox WHERE mutation_id = ?", id); }); }
 
 export const cachedHoldings = () => readCache<Holding>("stockHolding");
 export const readSetting = (key: string) => database.getFirstSync<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value;
 export function writeSetting(key: string, value: string) { database.runSync("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", key, value); }
+
+export function clearLocalData() {
+  database.execSync("BEGIN; DELETE FROM cache; DELETE FROM outbox; DELETE FROM settings WHERE key IN ('cursor', 'owner'); COMMIT;");
+}
+/** Data kept after logging out belongs to that user, so drop it when someone else logs in. */
+export function claimLocalData(username: string) {
+  const owner = readSetting("owner");
+  if (owner && owner !== username) clearLocalData();
+  writeSetting("owner", username);
+}
 
 export function createLocalTransaction(input: { accountId: string; description: string; amountMinor: number }) {
   if (!input.description.trim() || !Number.isSafeInteger(input.amountMinor) || input.amountMinor === 0) throw new Error("Enter a description and valid amount");

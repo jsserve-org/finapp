@@ -225,6 +225,16 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<PendingTransactionCreate>()), 0)
     }
 
+    func testLogoutSendsTheCapturedTokenToTheGivenServer() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LogoutURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = APIClient(baseURL: URL(string: "https://new-server.test")!, session: session)
+        // The stub answers 204 only for the old server with the captured token, and logout throws otherwise.
+        try await client.logout(token: "captured", from: URL(string: "https://old-server.test")!)
+    }
+
     func testSyncPullsAllChangePagesAndPersistsOneFinalCursor() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [PagedSyncURLProtocol.self]
@@ -1166,6 +1176,17 @@ final class SyncEngineTests: XCTestCase {
             pending: false, category: category, source: source, updatedAt: timestamp
         ))
     }
+}
+
+private final class LogoutURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let matches = request.httpMethod == "POST" && request.url?.absoluteString == "https://old-server.test/v1/auth/logout" && request.value(forHTTPHeaderField: "Authorization") == "Bearer captured"
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: matches ? 204 : 400, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class PagedSyncURLProtocol: URLProtocol {

@@ -4,7 +4,7 @@ This is the stable interface an AI agent, Apple Shortcut, or mobile HTTP client 
 
 ## Authenticate
 
-The easiest option is Settings → API Keys in the iPhone app. Create a named key for your agent, copy it when shown, and revoke it from the same screen when it is no longer needed. The full key is shown only once.
+The easiest option is Settings → API Keys in the iPhone app. Create a named key for your agent (turn on **Read-only** if it never needs to add or change records; those keys can only use `GET` endpoints), copy it when shown, and revoke it from the same screen when it is no longer needed. The full key is shown only once.
 
 You can also log in and retain the returned `token`. Sessions currently last 30 days.
 

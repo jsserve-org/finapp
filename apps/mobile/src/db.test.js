@@ -5,8 +5,8 @@ const sqlite = new Database(":memory:");
 mock.module("expo-sqlite", () => ({ openDatabaseSync: () => ({
   execSync: (sql) => sqlite.exec(sql),
   runSync: (sql, ...params) => sqlite.query(sql).run(...params),
-  getAllSync: (sql, ...params) => sqlite.query(sql).all(...params),
   getFirstSync: (sql, ...params) => sqlite.query(sql).get(...params),
+  getAllSync: (sql, ...params) => sqlite.query(sql).all(...params),
   withTransactionSync: (callback) => sqlite.transaction(callback)(),
 }) }));
 const db = await import("./db");
@@ -81,6 +81,20 @@ it("rolls back the balance and transaction if queueing fails", () => {
   expect(db.pendingOperations()).toHaveLength(before);
 });
 
+it("keeps data for the same user but clears it for someone else", () => {
+  db.claimLocalData("alice");
+  db.writeSetting("cursor", "42");
+  db.writeSetting("hide-amounts", "true");
+  db.claimLocalData("alice");
+  expect(db.cachedAccounts().length).toBeGreaterThan(0);
+  expect(db.cursor()).toBe("42");
+  db.claimLocalData("bob");
+  expect(db.cachedAccounts()).toEqual([]);
+  expect(db.pendingOperations()).toEqual([]);
+  expect(db.cursor()).toBeUndefined();
+  expect(db.readSetting("hide-amounts")).toBe("true");
+});
+
 it("reads only the oldest 100 operations for sync and keeps the rest for later", () => {
   sqlite.exec("SAVEPOINT batch");
   try {
@@ -90,9 +104,11 @@ it("reads only the oldest 100 operations for sync and keeps the rest for later",
     const pending = () => db.pendingOperations().map(item => item.mutationId);
     const first = pending();
     expect(first).toEqual(ids.slice(0, 100));
+    expect(db.pendingCount()).toBe(105);
     expect(pending()).toEqual(first);
     db.acceptMutations(first);
     expect(pending()).toEqual(ids.slice(100));
+    expect(db.pendingCount()).toBe(5);
   } finally {
     sqlite.exec("ROLLBACK TO batch; RELEASE batch");
   }

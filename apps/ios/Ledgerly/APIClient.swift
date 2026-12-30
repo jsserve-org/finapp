@@ -42,6 +42,7 @@ struct CreatedBill: Codable { let id: String; let created: Bool }
 struct APIKeySummary: Codable, Identifiable, Equatable {
     let id, name, prefix: String
     let createdAt: Double
+    let readOnly: Bool?
 }
 
 struct CreatedAPIKey: Codable, Identifiable, Equatable {
@@ -96,8 +97,13 @@ actor APIClient {
         try decoder.decode(ServerConfig.self, from: await send(makeRequest(path: "/v1/config")))
     }
 
-    func logout() async throws {
-        _ = try await send(makeRequest(path: "/v1/auth/logout", method: "POST"))
+    /// Takes the token and server explicitly because the caller clears both right after starting the request.
+    func logout(token: String, from server: URL) async throws {
+        var request = URLRequest(url: server.appending(path: "/v1/auth/logout"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        _ = try await send(request)
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
@@ -147,9 +153,9 @@ actor APIClient {
         try decoder.decode([APIKeySummary].self, from: await send(makeRequest(path: "/v1/api-keys")))
     }
 
-    func createAPIKey(name: String) async throws -> CreatedAPIKey {
-        struct Body: Encodable { let name: String }
-        let body = try JSONEncoder().encode(Body(name: name))
+    func createAPIKey(name: String, readOnly: Bool) async throws -> CreatedAPIKey {
+        struct Body: Encodable { let name: String; let readOnly: Bool }
+        let body = try JSONEncoder().encode(Body(name: name, readOnly: readOnly))
         return try decoder.decode(CreatedAPIKey.self, from: await send(makeRequest(path: "/v1/api-keys", method: "POST", body: body)))
     }
 

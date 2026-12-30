@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { MutationCtx } from "../../convex/convex/_generated/server";
 import { exchange } from "../../convex/convex/sync";
+import { serviceSecret } from "./testSecret";
 
 type Row = Record<string, unknown> & { _id: string };
 const name = { name: "EasyCard", institution: "EasyCard", kind: "prepaid" };
@@ -31,7 +32,7 @@ function fixture(rows: { accounts?: Row[]; changes: Row[] }) {
   } } as unknown as MutationCtx;
   type Response = { cursor: string; changes: { sequence: number; value: unknown }[]; acceptedMutationIds: string[] };
   const handler = (exchange as unknown as { _handler: (ctx: MutationCtx, args: unknown) => Promise<Response> })._handler;
-  return { tables, sync: (cursor: string, operations: unknown[] = []) => handler(ctx, { tokenHash: "token", cursor, operations, now: 1 }) };
+  return { tables, sync: (cursor: string, operations: unknown[] = []) => handler(ctx, { tokenHash: "token", serviceSecret, cursor, operations, now: 1 }) };
 }
 
 test("broken log entries are rebuilt when served, keeping the balance they recorded", async () => {

@@ -42,7 +42,10 @@ struct LedgerlyApp: App {
         localOnly = true
     }
     func logout() {
-        Task { try? await APIClient.shared.logout() }
+        if let token = KeychainStore().token() {
+            let server = AppConfig.baseURL
+            Task { try? await APIClient.shared.logout(token: token, from: server) }
+        }
         KeychainStore().deleteToken()
         isAuthenticated = false
     }
