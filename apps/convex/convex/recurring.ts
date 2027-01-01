@@ -9,12 +9,14 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function linkPayment(ctx: MutationCtx, userId: Id<"users">, input: Record<string, unknown>, cache?: { payments: Doc<"recurringPayments">[]; transactions: Doc<"transactions">[] }) {
+export type PaymentCache = { payments?: Doc<"recurringPayments">[]; transactions?: Doc<"transactions">[] };
+
+export async function linkPayment(ctx: MutationCtx, userId: Id<"users">, input: Record<string, unknown>, cache: PaymentCache = {}) {
   if (input.source === "subscription" || input.recurringPaymentId === null || typeof input.accountId !== "string" || typeof input.bookedAt !== "string" || !Number.isFinite(Date.parse(input.bookedAt))) return input;
   const money = object(input.originalAmount) ? input.originalAmount : input.amount;
   if (!object(money) || typeof money.amountMinor !== "number" || money.amountMinor >= 0) return input;
   const amountMinor = money.amountMinor;
-  const payments = cache?.payments ?? await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+  const payments = cache.payments ??= await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   const words = String(input.description ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
   const matches = payments.filter((payment) => {
     const merchantWords = String(payment.value?.name ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
@@ -22,7 +24,7 @@ export async function linkPayment(ctx: MutationCtx, userId: Id<"users">, input: 
   });
   if (matches.length !== 1) return input;
   const payment = matches[0];
-  const transactions = cache?.transactions ?? await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+  const transactions = cache.transactions ?? await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   const placeholders = transactions.filter((item) => !item.deleted && item.externalId !== input.id && item.value?.source === "subscription" && item.value.pending && item.value.recurringPaymentId === payment.externalId && belongsToOccurrence(new Date(String(input.bookedAt)), new Date(item.value.bookedAt), payment.value.frequency, payment.value.scheduleAnchorDay));
   if (placeholders.length > 1) return input;
   for (const item of placeholders) {
@@ -76,8 +78,8 @@ export function belongsToOccurrence(booked: Date, due: Date, frequency: string, 
   return booked.getTime() >= start && booked.getTime() < end;
 }
 
-export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now: number) {
-  const payments = await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now: number, cachedPayments?: Doc<"recurringPayments">[]) {
+  const payments = cachedPayments ?? await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   // Even a future payment may match an early import.
   if (!payments.some(({ deleted, value }) => !deleted && value?.isActive && value.accountId != null)) return;
   const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
