@@ -143,19 +143,19 @@ struct SyncEngine {
         let holdingIDs = Array(Set(changes.lazy.filter { $0.entity == "stockHolding" }.map(\.entityId)))
         let tradeIDs = Array(Set(changes.lazy.filter { $0.entity == "stockTrade" }.map(\.entityId)))
 
-        var accountsByID = Dictionary(uniqueKeysWithValues: try context.fetch(
+        var accountsByID = accountIDs.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try context.fetch(
             FetchDescriptor<CachedAccount>(predicate: #Predicate { accountIDs.contains($0.id) })
         ).map { ($0.id, $0) })
-        var transactionsByID = Dictionary(uniqueKeysWithValues: try context.fetch(
+        var transactionsByID = transactionIDs.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try context.fetch(
             FetchDescriptor<CachedTransaction>(predicate: #Predicate { transactionIDs.contains($0.id) })
         ).map { ($0.id, $0) })
-        var recurringByID = Dictionary(uniqueKeysWithValues: try context.fetch(
+        var recurringByID = recurringIDs.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try context.fetch(
             FetchDescriptor<RecurringPayment>(predicate: #Predicate { recurringIDs.contains($0.id) })
         ).map { ($0.id, $0) })
-        var holdingsByID = Dictionary(uniqueKeysWithValues: try context.fetch(
+        var holdingsByID = holdingIDs.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try context.fetch(
             FetchDescriptor<StockHolding>(predicate: #Predicate { holdingIDs.contains($0.id) })
         ).map { ($0.id, $0) })
-        var tradesByID = Dictionary(uniqueKeysWithValues: try context.fetch(
+        var tradesByID = tradeIDs.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try context.fetch(
             FetchDescriptor<StockTrade>(predicate: #Predicate { tradeIDs.contains($0.id) })
         ).map { ($0.id, $0) })
 
