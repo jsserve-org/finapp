@@ -1,4 +1,4 @@
-import { expect, it, mock } from "bun:test";
+import { expect, it, mock, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 
 const sqlite = new Database(":memory:");
@@ -10,6 +10,45 @@ mock.module("expo-sqlite", () => ({ openDatabaseSync: () => ({
   withTransactionSync: (callback) => sqlite.transaction(callback)(),
 }) }));
 const db = await import("./db");
+
+const upsert = (sequence, id = String(sequence)) => ({
+  sequence, entity: "transaction", entityId: id, action: "upsert", value: { id, sequence },
+});
+
+it("applies a full sync page in five cache writes, keeping the last value across batches", () => {
+  db.initializeDatabase();
+  sqlite.exec("SAVEPOINT page");
+  const query = spyOn(sqlite, "query");
+  try {
+    const changes = Array.from({ length: 500 }, (_, i) => upsert(i + 1));
+    changes[100] = upsert(101, "100");
+    db.applySync({ changes, cursor: "500", acceptedMutationIds: [] });
+    expect(query.mock.calls.filter(([sql]) => sql.startsWith("INSERT OR REPLACE INTO cache"))).toHaveLength(5);
+    expect(db.cachedTransactions().find(row => row.id === "100").sequence).toBe(101);
+    expect(db.cursor()).toBe("500");
+  } finally {
+    query.mockRestore();
+    sqlite.exec("ROLLBACK TO page; RELEASE page");
+  }
+});
+
+it("keeps deletes in order and rolls back the whole page on a later write failure", () => {
+  db.initializeDatabase();
+  sqlite.exec("SAVEPOINT ordered");
+  try {
+    const remove = (sequence, id) => ({ ...upsert(sequence, id), action: "delete", value: null });
+    const changes = [upsert(1, "a"), upsert(2, "b"), remove(3, "a"), remove(4, "b"), upsert(5, "b")];
+    db.applySync({ changes, cursor: "5", acceptedMutationIds: [] });
+    expect(db.cachedTransactions()).toEqual([{ id: "b", sequence: 5 }]);
+    sqlite.exec("CREATE TRIGGER fail_sync BEFORE INSERT ON cache WHEN NEW.id = 'fail' BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+    const next = [remove(6, "b"), ...Array.from({ length: 100 }, (_, i) => upsert(i + 7)), upsert(107, "fail")];
+    expect(() => db.applySync({ changes: next, cursor: "107", acceptedMutationIds: [] })).toThrow();
+    expect(db.cachedTransactions()).toEqual([{ id: "b", sequence: 5 }]);
+    expect(db.cursor()).toBe("5");
+  } finally {
+    sqlite.exec("ROLLBACK TO ordered; RELEASE ordered");
+  }
+});
 
 it("queues recurring payments atomically and reads server dates", () => {
   db.initializeDatabase();

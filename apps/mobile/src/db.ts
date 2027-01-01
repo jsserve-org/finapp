@@ -30,10 +30,23 @@ export function readCache<T>(kind: "account" | "transaction" | "recurring" | "re
 
 export function applySync(result: SyncResponse) {
   database.withTransactionSync(() => {
-    for (const change of result.changes) {
-      if (change.action === "delete") database.runSync("DELETE FROM cache WHERE kind = ? AND id = ?", change.entity, change.entityId);
-      else database.runSync("INSERT OR REPLACE INTO cache(kind, id, value) VALUES (?, ?, ?)", change.entity, change.entityId, JSON.stringify(change.value));
+    const rows: string[][] = [];
+    function flush() {
+      if (!rows.length) return;
+      const values = rows.map(() => "(?, ?, ?)").join(", ");
+      database.runSync(`INSERT OR REPLACE INTO cache(kind, id, value) VALUES ${values}`, ...rows.flat());
+      rows.length = 0;
     }
+    for (const change of result.changes) {
+      if (change.action === "delete") {
+        flush();
+        database.runSync("DELETE FROM cache WHERE kind = ? AND id = ?", change.entity, change.entityId);
+      } else {
+        rows.push([change.entity, change.entityId, JSON.stringify(change.value)]);
+        if (rows.length === 100) flush();
+      }
+    }
+    flush();
     database.runSync("INSERT OR REPLACE INTO settings(key, value) VALUES ('cursor', ?)", result.cursor);
   });
 }
