@@ -139,6 +139,11 @@ enum SubscriptionScheduler {
     @MainActor
     static func generateDue(context: ModelContext, now: Date = Date()) throws {
         let payments = try context.fetch(FetchDescriptor<RecurringPayment>())
+        // Future payments can still match transactions that arrived early.
+        guard payments.contains(where: { $0.isActive }) else {
+            try context.save()
+            return
+        }
         let accounts = try context.fetch(FetchDescriptor<CachedAccount>())
         var transactions = try context.fetch(FetchDescriptor<CachedTransaction>())
         let manuallyUnlinked = Set(try context.fetch(FetchDescriptor<PendingMutation>()).filter { $0.updatesRecurringPayment && $0.newRecurringPaymentId == nil }.map(\.entityId))
