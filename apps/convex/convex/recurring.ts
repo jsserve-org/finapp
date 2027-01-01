@@ -78,6 +78,8 @@ export function belongsToOccurrence(booked: Date, due: Date, frequency: string, 
 
 export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now: number) {
   const payments = await ctx.db.query("recurringPayments").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+  // Even a future payment may match an early import.
+  if (!payments.some(({ deleted, value }) => !deleted && value?.isActive && value.accountId != null)) return;
   const transactions = await ctx.db.query("transactions").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   for (const transaction of transactions) {
     if (transaction.deleted || !object(transaction.value) || transaction.value.recurringPaymentId === null || transaction.value.source === "subscription") continue;
@@ -88,13 +90,18 @@ export async function generateForUser(ctx: MutationCtx, userId: Id<"users">, now
       await addChange(ctx, userId, "transaction", transaction.externalId, "upsert", linked);
     }
   }
+  const accounts = new Map<string, Doc<"accounts"> | null>();
   for (const payment of payments) {
     const value = payment.value;
     if (payment.deleted || !value?.isActive || !value.accountId || !Number.isSafeInteger(value.amountMinor) || value.amountMinor <= 0 || !["weekly", "everyTwoWeeks", "monthly", "yearly", "everyTwoYears"].includes(value.frequency)) continue;
-    const account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", userId).eq("externalId", value.accountId)).unique();
-    if (!account || !object(account.value) || !object(account.value.balance) || typeof account.value.balance.currency !== "string") continue;
     let due = recurringDate(value.nextDate);
     if (!due || due.getTime() > now) continue;
+    let account = accounts.get(value.accountId);
+    if (account === undefined) {
+      account = await ctx.db.query("accounts").withIndex("by_user_external", (q) => q.eq("userId", userId).eq("externalId", value.accountId)).unique();
+      accounts.set(value.accountId, account);
+    }
+    if (!account || !object(account.value) || !object(account.value.balance) || typeof account.value.balance.currency !== "string") continue;
     const anchorDay = validAnchor(value.scheduleAnchorDay, due);
     let count = 0;
     while (due.getTime() <= now && count++ < 36) {

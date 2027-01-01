@@ -7,6 +7,7 @@ import { create as createBill } from "../../convex/convex/bills";
 
 type Row = Record<string, unknown> & { _id: string };
 function fixture() {
+  const reads = { transactions: 0, accounts: 0 };
   const rows: Record<string, Row[]> = {
     users: [{ _id: "user", nextSequence: 0 }],
     accounts: [{ _id: "account", userId: "user", externalId: "cash", value: { balance: { amountMinor: 10000, currency: "TWD" } } }],
@@ -22,6 +23,7 @@ function fixture() {
         gt: (_field: string, value: number) => { after = value; return q; },
       };
       callback(q);
+      if (table === "transactions" || table === "accounts") reads[table]++;
       const matches = () => (rows[table] ?? []).filter((row) => filters.every(([key, value]) => row[key] === value));
       return { collect: async () => matches(), unique: async () => matches()[0] ?? null, take: async (count: number) => matches().filter((row) => Number(row.sequence) > after).slice(0, count) };
     } }),
@@ -29,8 +31,40 @@ function fixture() {
     patch: async (id: string, value: Record<string, unknown>) => Object.assign(Object.values(rows).flat().find((row) => row._id === id)!, value),
     insert: async (table: string, value: Record<string, unknown>) => { const id = `${table}-${rows[table].length}`; rows[table].push({ ...value, _id: id }); return id; },
   } } as unknown as MutationCtx;
-  return { ctx, rows, userId: "user" as Id<"users"> };
+  return { ctx, rows, reads, userId: "user" as Id<"users"> };
 }
+
+test("no active subscriptions assigned to an account means no transaction scan", async () => {
+  for (const state of ["empty", "paused", "deleted", "null account", "omitted account"]) {
+    const { ctx, rows, reads, userId } = fixture();
+    const value = rows.recurringPayments[0].value as Record<string, unknown>;
+    if (state === "empty") rows.recurringPayments.length = 0;
+    if (state === "paused") value.isActive = false;
+    if (state === "deleted") rows.recurringPayments[0].deleted = true;
+    if (state === "null account") value.accountId = null;
+    if (state === "omitted account") delete value.accountId;
+    await generateForUser(ctx, userId, Date.parse("2026-02-01T00:00:00Z"));
+    expect(reads).toEqual({ transactions: 0, accounts: 0 });
+    expect(rows.changes).toHaveLength(0);
+  }
+});
+
+test("future subscriptions still match imports without reading the account", async () => {
+  const { ctx, rows, reads, userId } = fixture();
+  const real = { id: "real", accountId: "cash", description: "Netflix", amount: { amountMinor: -1500, currency: "USD" }, bookedAt: "2026-01-28T00:00:00Z" };
+  rows.transactions.push({ _id: "real", externalId: "real", userId, version: 1, deleted: false, value: real });
+  await generateForUser(ctx, userId, Date.parse("2026-01-29T00:00:00Z"));
+  expect(rows.transactions[0].value).toMatchObject({ recurringPaymentId: "netflix" });
+  expect(reads.accounts).toBe(0);
+});
+
+test("due subscriptions share their account lookup within one run", async () => {
+  const { ctx, rows, reads, userId } = fixture();
+  rows.recurringPayments.push({ ...rows.recurringPayments[0], _id: "bill2", externalId: "second" });
+  await generateForUser(ctx, userId, Date.parse("2026-02-01T00:00:00Z"));
+  expect(rows.transactions).toHaveLength(2);
+  expect(reads.accounts).toBe(1);
+});
 
 test("server subscriptions catch up once, preserve month-end dates, and do not debit cash", async () => {
   const { ctx, rows, userId } = fixture();
